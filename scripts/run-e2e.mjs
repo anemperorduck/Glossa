@@ -420,6 +420,22 @@ async function main() {
     await page.waitForSelector('foliate-view', { timeout: 10000 });
     await page.waitForTimeout(800);
 
+    // Verify EPUB defaults to vertical scrolled flow and supports toolbar toggle to paginated
+    const epubFlowDefault = await page.evaluate(() => {
+      const fv = document.querySelector('foliate-view');
+      return fv?.renderer?.getAttribute('flow');
+    });
+    assert.equal(epubFlowDefault, 'scrolled', 'EPUB should default to vertical scrolled flow');
+    await page.click('button:has-text("翻页")');
+    await page.waitForTimeout(200);
+    const epubFlowPaginated = await page.evaluate(() => {
+      const fv = document.querySelector('foliate-view');
+      return fv?.renderer?.getAttribute('flow');
+    });
+    assert.equal(epubFlowPaginated, 'paginated', 'Toolbar toggle should switch EPUB to paginated flow');
+    await page.click('button:has-text("滚动")');
+    await page.waitForTimeout(200);
+
     // Trigger Ctrl+F search in foliate-js
     await page.keyboard.press('Control+KeyF');
     await page.fill('input[placeholder*="搜索书内关键词"]', 'kaleidoscope-horizon');
@@ -464,6 +480,44 @@ async function main() {
       throw e;
     }
     await page.waitForSelector('.glossa-pdf-textlayer span', { timeout: 15000 });
+
+    // Verify PDF.js v5 TextLayer alignment variables, endOfContent stabilizer, and hyphen-cleaned Q selection
+    const pdfLayerAudit = await page.evaluate(() => {
+      const layer = document.querySelector('.glossa-pdf-textlayer');
+      const endOfContent = layer?.querySelector('.endOfContent');
+      const spans = Array.from(layer?.querySelectorAll('span') || []).filter((s) =>
+        s.textContent?.trim()
+      );
+      const firstSpan = spans[0];
+      const computedFontSize = firstSpan ? parseFloat(getComputedStyle(firstSpan).fontSize) : 0;
+      const totalScale = layer ? layer.style.getPropertyValue('--total-scale-factor') : '';
+
+      // Select across first two hyphenated lines ("Distributed architec-" + "ture relies on deterministic logs.")
+      if (spans.length >= 2) {
+        const range = document.createRange();
+        range.setStart(spans[0].firstChild || spans[0], 0);
+        const lastNode = spans[1].firstChild || spans[1];
+        range.setEnd(lastNode, lastNode.textContent?.length || 0);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.querySelector('.glossa-pdf-scroll')?.focus();
+      }
+      return {
+        hasEndOfContent: Boolean(endOfContent),
+        totalScale: parseFloat(totalScale),
+        computedFontSize
+      };
+    });
+    assert.equal(pdfLayerAudit.hasEndOfContent, true, 'PDF textLayer must include .endOfContent stabilizer');
+    assert.ok(pdfLayerAudit.totalScale > 0, 'PDF textLayer must set --total-scale-factor');
+    assert.ok(pdfLayerAudit.computedFontSize > 10, 'PDF textLayer spans must compute scaled font size');
+
+    // Press Q on wrapped hyphenated PDF selection -> verify clean merged text in quote bar
+    await page.keyboard.press('KeyQ');
+    await page.waitForSelector('text=Distributed architecture relies on deterministic logs.', {
+      timeout: 5000
+    });
 
     await page.keyboard.press('Control+KeyF');
     await page.fill('input[placeholder*="搜索书内关键词"]', 'pdf-alpha-sentinel');

@@ -46,6 +46,9 @@ interface PageSlot {
   wrapper: HTMLDivElement;
   canvas: HTMLCanvasElement | null;
   textLayerDiv: HTMLDivElement | null;
+  textDivs: HTMLElement[];
+  rawItems: PdfTextItemLike[];
+  unscaledHeight: number;
   renderedScale: number;
   rendering: boolean;
   viewportWidth: number;
@@ -170,6 +173,9 @@ export class PdfReaderAdapter implements ReaderAdapter {
         wrapper,
         canvas: null,
         textLayerDiv: null,
+        textDivs: [],
+        rawItems: [],
+        unscaledHeight: this.basePageHeight,
         renderedScale: 0,
         rendering: false,
         viewportWidth: slotW,
@@ -224,6 +230,15 @@ export class PdfReaderAdapter implements ReaderAdapter {
     };
     scrollEl.addEventListener('contextmenu', onContextMenu);
     this.cleanupFns.push(() => scrollEl.removeEventListener('contextmenu', onContextMenu));
+
+    // Clear PDF.js official .selecting guard on pointer release so endOfContent resets cleanly
+    const onGlobalMouseUp = (): void => {
+      for (const slot of this.slots) {
+        slot.textLayerDiv?.classList.remove('selecting');
+      }
+    };
+    window.addEventListener('mouseup', onGlobalMouseUp);
+    this.cleanupFns.push(() => window.removeEventListener('mouseup', onGlobalMouseUp));
 
     if (initialLocation) {
       await this.goTo(initialLocation);
@@ -356,13 +371,19 @@ export class PdfReaderAdapter implements ReaderAdapter {
       height: rangeRect.height
     };
 
-    // Match against coordinate-cleaned page paragraphs for highest-quality selection & surrounding context
+    // Prefer exact DOM-span -> PdfTextItem coordinate mapping so multi-column & repeated text clean accurately
+    const slot = this.slots[pageNum - 1];
     const pageCache = this.pageTextCache.get(pageNum);
     let finalSelected = cleanedSelection;
     let surroundingBefore = '';
     let surroundingAfter = '';
 
-    if (pageCache && pageCache.fullText) {
+    const mapped = slot ? extractCoordinateSelectionFromSlot(slot, range) : null;
+    if (mapped && mapped.selectedText) {
+      finalSelected = mapped.selectedText;
+      surroundingBefore = mapped.surroundingBefore;
+      surroundingAfter = mapped.surroundingAfter;
+    } else if (pageCache && pageCache.fullText) {
       const full = pageCache.fullText;
       const idx = findApproximateMatchIndex(full, cleanedSelection);
       if (idx >= 0) {
@@ -370,7 +391,6 @@ export class PdfReaderAdapter implements ReaderAdapter {
         surroundingAfter = full
           .slice(idx + cleanedSelection.length, idx + cleanedSelection.length + SURROUNDING_MAX_CHARS)
           .trim();
-        // Use coordinate-cleaned slice if length matches closely
         const exactMatch = full.slice(idx, idx + cleanedSelection.length).trim();
         if (exactMatch.length >= cleanedSelection.length * 0.8) {
           finalSelected = exactMatch;
@@ -580,16 +600,23 @@ export class PdfReaderAdapter implements ReaderAdapter {
     const renderMax = Math.min(this.numPages, lastVisible + 2);
     const targetScale = this.computeEffectiveScale();
 
+    const activeSelection = window.getSelection();
+    const hasActiveSel = Boolean(activeSelection && !activeSelection.isCollapsed && activeSelection.rangeCount > 0);
+    const activeSelNode = hasActiveSel ? activeSelection!.getRangeAt(0).commonAncestorContainer : null;
+
     for (const slot of this.slots) {
+      const slotHasSelection = Boolean(activeSelNode && slot.wrapper.contains(activeSelNode));
       if (slot.pageNumber >= renderMin && slot.pageNumber <= renderMax) {
-        if (!slot.rendering && Math.abs(slot.renderedScale - targetScale) > 0.01) {
+        if (!slot.rendering && !slotHasSelection && Math.abs(slot.renderedScale - targetScale) > 0.01) {
           void this.renderPageSlot(slot, targetScale);
         }
-      } else if (slot.canvas || slot.textLayerDiv) {
+      } else if ((slot.canvas || slot.textLayerDiv) && !slotHasSelection) {
         // Unload distant pages
         slot.wrapper.innerHTML = '';
         slot.canvas = null;
         slot.textLayerDiv = null;
+        slot.textDivs = [];
+        slot.rawItems = [];
         slot.renderedScale = 0;
       }
     }
@@ -610,6 +637,11 @@ export class PdfReaderAdapter implements ReaderAdapter {
       slot.viewportHeight = Math.round(viewport.height);
       slot.wrapper.style.width = `${slot.viewportWidth}px`;
       slot.wrapper.style.height = `${slot.viewportHeight}px`;
+      // PDF.js v5 requires --total-scale-factor and --scale-round-x/y for exact TextLayer geometry
+      slot.wrapper.style.setProperty('--scale-factor', String(scale));
+      slot.wrapper.style.setProperty('--total-scale-factor', String(scale));
+      slot.wrapper.style.setProperty('--scale-round-x', '1px');
+      slot.wrapper.style.setProperty('--scale-round-y', '1px');
 
       const canvas = document.createElement('canvas');
       canvas.width = Math.floor(viewport.width * dpr);
@@ -631,23 +663,27 @@ export class PdfReaderAdapter implements ReaderAdapter {
 
       if (this.destroyed) return;
 
-      // Build selectable text layer
+      // Build selectable text layer using exact PDF.js v5 .textLayer tokens & endOfContent stabilizer
       const textLayerDiv = document.createElement('div');
-      textLayerDiv.className =
-        'glossa-pdf-textlayer absolute inset-0 overflow-hidden leading-none select-text';
+      textLayerDiv.className = 'textLayer glossa-pdf-textlayer select-text';
       textLayerDiv.style.setProperty('--scale-factor', String(scale));
+      textLayerDiv.style.setProperty('--total-scale-factor', String(scale));
+      textLayerDiv.style.setProperty('--scale-round-x', '1px');
+      textLayerDiv.style.setProperty('--scale-round-y', '1px');
 
       const textContent = await page.getTextContent();
       const rawItems = textContent.items as unknown as PdfTextItemLike[];
+      const unscaledVp = page.getViewport({ scale: 1 });
+      slot.unscaledHeight = unscaledVp.height;
       // Pre-populate coordinate-cleaned cache for this page
       if (!this.pageTextCache.has(slot.pageNumber)) {
-        const unscaledVp = page.getViewport({ scale: 1 });
         this.pageTextCache.set(
           slot.pageNumber,
           cleanPdfPageItems(rawItems, unscaledVp.height, { excludeHeaderFooter: true })
         );
       }
 
+      let textDivs: HTMLElement[] = [];
       if (this.hasTextLayer) {
         const textLayer = new pdfjsLib.TextLayer({
           textContentSource: textContent,
@@ -655,6 +691,16 @@ export class PdfReaderAdapter implements ReaderAdapter {
           viewport
         });
         await textLayer.render();
+        textDivs = Array.from(textLayer.textDivs ?? []);
+
+        // Official PDF.js endOfContent guard prevents drag-outside-line full-page selection jumps
+        const endOfContent = document.createElement('div');
+        endOfContent.className = 'endOfContent';
+        textLayerDiv.appendChild(endOfContent);
+
+        textLayerDiv.addEventListener('mousedown', () => {
+          textLayerDiv.classList.add('selecting');
+        });
       }
 
       if (this.destroyed) return;
@@ -664,6 +710,8 @@ export class PdfReaderAdapter implements ReaderAdapter {
       slot.wrapper.appendChild(textLayerDiv);
       slot.canvas = canvas;
       slot.textLayerDiv = textLayerDiv;
+      slot.textDivs = textDivs;
+      slot.rawItems = rawItems.filter((it) => it && typeof it.str === 'string');
       slot.renderedScale = scale;
     } catch (err) {
       if (err && typeof err === 'object' && 'name' in err && err.name === 'RenderingCancelledException') {
@@ -857,4 +905,83 @@ function findApproximateMatchIndex(fullText: string, query: string): number {
   const compactQuery = query.replace(/\s+/g, ' ').trim();
   const compactIdx = fullText.toLowerCase().indexOf(compactQuery.slice(0, 40).toLowerCase());
   return compactIdx;
+}
+
+/**
+ * Maps a DOM Selection Range inside a PDF.js TextLayer back to the exact underlying
+ * PdfTextItemLike coordinates so line-height merging, hyphenation repair, and
+ * surrounding paragraph extraction remain accurate even with repeated text or multi-column layouts.
+ */
+function extractCoordinateSelectionFromSlot(
+  slot: PageSlot,
+  range: Range
+): { selectedText: string; surroundingBefore: string; surroundingAfter: string } | null {
+  const { textDivs, rawItems, unscaledHeight } = slot;
+  if (textDivs.length === 0 || textDivs.length !== rawItems.length) {
+    return null;
+  }
+
+  const selectedItems: PdfTextItemLike[] = [];
+  let firstIdx = -1;
+  let lastIdx = -1;
+
+  for (let i = 0; i < textDivs.length; i++) {
+    const div = textDivs[i];
+    let intersects = false;
+    try {
+      intersects = range.intersectsNode(div);
+    } catch {
+      intersects = false;
+    }
+    if (!intersects) continue;
+
+    // Extract exact selected substring within this span
+    const subRange = document.createRange();
+    subRange.selectNodeContents(div);
+    if (range.compareBoundaryPoints(Range.START_TO_START, subRange) > 0) {
+      subRange.setStart(range.startContainer, range.startOffset);
+    }
+    if (range.compareBoundaryPoints(Range.END_TO_END, subRange) < 0) {
+      subRange.setEnd(range.endContainer, range.endOffset);
+    }
+    const piece = subRange.toString();
+    if (!piece) continue;
+
+    if (firstIdx === -1) firstIdx = i;
+    lastIdx = i;
+
+    const item = rawItems[i];
+    selectedItems.push({
+      ...item,
+      str: piece
+    });
+  }
+
+  if (selectedItems.length === 0 || firstIdx < 0) return null;
+
+  const cleanedSel = cleanPdfPageItems(selectedItems, unscaledHeight, {
+    excludeHeaderFooter: false
+  }).fullText.trim();
+  if (!cleanedSel) return null;
+
+  const beforeItems = rawItems.slice(Math.max(0, firstIdx - 40), firstIdx);
+  const afterItems = rawItems.slice(lastIdx + 1, lastIdx + 41);
+
+  const surroundingBefore = cleanPdfPageItems(beforeItems, unscaledHeight, {
+    excludeHeaderFooter: true
+  })
+    .fullText.slice(-SURROUNDING_MAX_CHARS)
+    .trim();
+
+  const surroundingAfter = cleanPdfPageItems(afterItems, unscaledHeight, {
+    excludeHeaderFooter: true
+  })
+    .fullText.slice(0, SURROUNDING_MAX_CHARS)
+    .trim();
+
+  return {
+    selectedText: cleanedSel,
+    surroundingBefore,
+    surroundingAfter
+  };
 }

@@ -4,12 +4,14 @@ export type ModelRole = 'chat' | 'translate';
 export type TranslateMode = 'word' | 'sentence';
 export type TranslationCacheMode = 'word' | 'sentence' | 'analyze';
 export type ReaderThemeMode = 'light' | 'dark' | 'paper';
+export type ReaderFlowMode = 'scrolled' | 'paginated';
 export type ChatMessageStatus = 'streaming' | 'completed' | 'stopped' | 'error';
 
 export interface ReaderThemeOptions {
   fontSize: number;
   lineHeight: number;
   theme: ReaderThemeMode;
+  flow?: ReaderFlowMode; // Reflowable EPUB/MOBI/AZW3 reading flow: default 'scrolled'
 }
 
 export interface LocationHint {

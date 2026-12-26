@@ -15,7 +15,12 @@ import {
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
-import type { LocationHint, ReaderAdapter, ReaderThemeMode } from '../../shared/types';
+import type {
+  LocationHint,
+  ReaderAdapter,
+  ReaderFlowMode,
+  ReaderThemeMode
+} from '../../shared/types';
 import { createReaderAdapter } from '../adapters/createAdapter';
 import { useAppStore } from '../stores/useAppStore';
 import { TranslateOverlay } from './TranslateOverlay';
@@ -174,7 +179,12 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
   }, [settings?.readerTheme]);
 
   const updateThemePatch = async (
-    patch: Partial<{ fontSize: number; lineHeight: number; theme: ReaderThemeMode }>
+    patch: Partial<{
+      fontSize: number;
+      lineHeight: number;
+      theme: ReaderThemeMode;
+      flow: ReaderFlowMode;
+    }>
   ): Promise<void> => {
     if (!settings) return;
     const next = { ...settings.readerTheme, ...patch };
@@ -274,6 +284,33 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
                   </button>
                 ))}
               </div>
+
+              {activeBook && activeBook.format !== 'txt' ? (
+                <div className="ml-1 flex items-center border border-[#E4E6EB]" title="阅读滚动方式">
+                  {(
+                    [
+                      { id: 'scrolled', label: '滚动' },
+                      { id: 'paginated', label: '翻页' }
+                    ] as const
+                  ).map((f) => {
+                    const currentFlow = settings.readerTheme.flow ?? 'scrolled';
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => void updateThemePatch({ flow: f.id })}
+                        className={`px-2 py-0.5 text-[11px] ${
+                          currentFlow === f.id
+                            ? 'bg-[#002FA7] text-white'
+                            : 'bg-white text-[#4B5563] hover:bg-[#F7F7F8]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           ) : null}
 

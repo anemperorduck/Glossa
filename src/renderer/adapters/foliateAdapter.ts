@@ -36,6 +36,13 @@ interface FoliateViewElement extends HTMLElement {
     getContents: () => Array<{ index: number; doc: Document; overlayer?: unknown }>;
     next: () => Promise<void>;
     prev: () => Promise<void>;
+    nextSection?: () => Promise<void>;
+    prevSection?: () => Promise<void>;
+    start?: number;
+    end?: number;
+    viewSize?: number;
+    atStart?: boolean;
+    atEnd?: boolean;
   };
   open(book: unknown): Promise<void>;
   close(): void;
@@ -92,8 +99,14 @@ export class FoliateReaderAdapter implements ReaderAdapter {
   private view: FoliateViewElement | null = null;
   private book: FoliateBook | null = null;
   private isFixedLayout = false;
-  private themeOpts: ReaderThemeOptions = { fontSize: 17, lineHeight: 1.75, theme: 'light' };
+  private themeOpts: ReaderThemeOptions = {
+    fontSize: 17,
+    lineHeight: 1.75,
+    theme: 'light',
+    flow: 'scrolled'
+  };
   private createdBlobUrls: string[] = [];
+  private lastWheelTurnAt = 0;
 
   private locationListeners = new Set<(loc: LocationHint) => void>();
   private shortcutListeners = new Set<(action: 'quote' | 'translate', snapshot: SelectionSnapshot) => void>();
@@ -261,8 +274,20 @@ export class FoliateReaderAdapter implements ReaderAdapter {
   }
 
   applyTheme(opts: ReaderThemeOptions): void {
-    this.themeOpts = opts;
+    this.themeOpts = { ...opts, flow: opts.flow ?? 'scrolled' };
     if (!this.view || this.isFixedLayout) return;
+
+    const flow = this.themeOpts.flow ?? 'scrolled';
+    try {
+      if (this.view.renderer.getAttribute('flow') !== flow) {
+        this.view.renderer.setAttribute('flow', flow);
+      }
+      this.view.renderer.setAttribute('max-inline-size', flow === 'scrolled' ? '760px' : '720px');
+      this.view.renderer.setAttribute('margin', flow === 'scrolled' ? '36' : '44');
+      this.view.renderer.setAttribute('gap', '5%');
+    } catch {
+      // ignore if renderer not mounted yet
+    }
 
     const palette = THEME_PALETTES[opts.theme] || THEME_PALETTES.light;
     if (this.container) {
@@ -582,6 +607,47 @@ export class FoliateReaderAdapter implements ReaderAdapter {
         );
       } else if (intent === 'escape') {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' }));
+      } else if (!snap && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          void this.nextSection();
+        } else if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          void this.prevSection();
+        }
+      }
+    };
+
+    const onWheel = (e: WheelEvent): void => {
+      if (!this.view?.renderer || this.isFixedLayout) return;
+      const flow = this.themeOpts.flow ?? 'scrolled';
+      const now = Date.now();
+
+      if (flow === 'paginated') {
+        if (Math.abs(e.deltaY) < 12 && Math.abs(e.deltaX) < 12) return;
+        e.preventDefault();
+        if (now - this.lastWheelTurnAt < 260) return;
+        this.lastWheelTurnAt = now;
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (delta > 0) void this.nextSection();
+        else if (delta < 0) void this.prevSection();
+        return;
+      }
+
+      // In scrolled mode, allow native smooth vertical scrolling; gently advance section at chapter boundaries
+      const r = this.view.renderer;
+      if (typeof r.start !== 'number' || typeof r.end !== 'number' || typeof r.viewSize !== 'number') {
+        return;
+      }
+      if (now - this.lastWheelTurnAt < 500) return;
+      const atBottomOfSection = r.viewSize - r.end <= 2;
+      const atTopOfSection = r.start <= 1;
+      if (e.deltaY > 40 && atBottomOfSection && !r.atEnd && r.nextSection) {
+        this.lastWheelTurnAt = now;
+        void r.nextSection();
+      } else if (e.deltaY < -40 && atTopOfSection && !r.atStart && r.prevSection) {
+        this.lastWheelTurnAt = now;
+        void r.prevSection();
       }
     };
 
@@ -602,10 +668,12 @@ export class FoliateReaderAdapter implements ReaderAdapter {
     };
 
     doc.addEventListener('keydown', onKeyDown, true);
+    doc.addEventListener('wheel', onWheel, { passive: false });
     doc.addEventListener('contextmenu', onContextMenu, true);
 
     this.docCleanups.set(doc, () => {
       doc.removeEventListener('keydown', onKeyDown, true);
+      doc.removeEventListener('wheel', onWheel);
       doc.removeEventListener('contextmenu', onContextMenu, true);
     });
   }

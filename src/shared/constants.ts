@@ -22,7 +22,8 @@ export const DEFAULT_GLOBAL_READING_GOAL = '先给清晰结论，再展开解释
 export const DEFAULT_READER_THEME: ReaderThemeOptions = {
   fontSize: 17,
   lineHeight: 1.75,
-  theme: 'light'
+  theme: 'light',
+  flow: 'scrolled'
 };
 
 export const PROMPT_VERSIONS = {
