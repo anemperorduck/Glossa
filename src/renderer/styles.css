@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+:root {
+  --surface-primary: #ffffff;
+  --surface-secondary: #f7f7f8;
+  --surface-tertiary: #efefef;
+  --border-hairline: #e4e6eb;
+  --border-strong: #cdd1da;
+  --ink-primary: #111318;
+  --ink-secondary: #4b5563;
+  --ink-muted: #767f8e;
+  --accent-klein: #002fa7;
+  --accent-klein-hover: #00227a;
+  --accent-klein-soft: #eef2ff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: 'Inter', 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  background-color: var(--surface-primary);
+  color: var(--ink-primary);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* PDF.js selectable text layer */
+.glossa-pdf-textlayer {
+  opacity: 1;
+  line-height: 1;
+  -webkit-text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+}
+
+.glossa-pdf-textlayer span,
+.glossa-pdf-textlayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.glossa-pdf-textlayer ::selection {
+  background: rgba(0, 47, 167, 0.22);
+  color: transparent;
+}
+
+/* Safe Markdown styles inside AI panel */
+.glossa-markdown {
+  font-size: 13.5px;
+  line-height: 1.68;
+  color: var(--ink-primary);
+  word-break: break-word;
+}
+
+.glossa-markdown p {
+  margin: 0 0 0.65em 0;
+}
+
+.glossa-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.glossa-markdown ul,
+.glossa-markdown ol {
+  margin: 0.4em 0 0.7em 0;
+  padding-left: 1.35em;
+}
+
+.glossa-markdown ul {
+  list-style-type: disc;
+}
+
+.glossa-markdown ol {
+  list-style-type: decimal;
+}
+
+.glossa-markdown li {
+  margin: 0.2em 0;
+}
+
+.glossa-markdown blockquote {
+  margin: 0.6em 0;
+  padding: 0.25em 0.75em;
+  border-left: 2px solid var(--accent-klein);
+  background: var(--surface-secondary);
+  color: var(--ink-secondary);
+}
+
+.glossa-markdown code {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  padding: 0.1em 0.35em;
+  background: var(--surface-secondary);
+  border: 1px solid var(--border-hairline);
+}
+
+.glossa-markdown pre {
+  margin: 0.6em 0;
+  padding: 0.75em;
+  background: var(--surface-secondary);
+  border: 1px solid var(--border-hairline);
+  overflow-x: auto;
+}
+
+.glossa-markdown pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.glossa-markdown a {
+  color: var(--accent-klein);
+  text-decoration: underline;
+}
+
+.glossa-markdown h1,
+.glossa-markdown h2,
+.glossa-markdown h3 {
+  font-weight: 600;
+  margin: 0.8em 0 0.35em 0;
+  line-height: 1.35;
+}
+
+.glossa-markdown h1 {
+  font-size: 1.08em;
+}
+
+.glossa-markdown h2 {
+  font-size: 1.02em;
+}
+
+.glossa-markdown h3 {
+  font-size: 0.96em;
+}
+
+/* Slim Swiss scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d4d7de;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a5acb9;
+}

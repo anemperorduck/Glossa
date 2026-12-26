@@ -1,0 +1,473 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  BookmarkPlus,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Minus,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Settings,
+  SlidersHorizontal,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react';
+import type { LocationHint, ReaderAdapter, ReaderThemeMode } from '../../shared/types';
+import { createReaderAdapter } from '../adapters/createAdapter';
+import { useAppStore } from '../stores/useAppStore';
+import { TranslateOverlay } from './TranslateOverlay';
+
+interface ReaderHostProps {
+  adapterRef: React.MutableRefObject<ReaderAdapter | null>;
+  onFollowUpInAi: () => void;
+  onAddCurrentBookmark: () => void;
+}
+
+export const ReaderHost: React.FC<ReaderHostProps> = ({
+  adapterRef,
+  onFollowUpInAi,
+  onAddCurrentBookmark
+}) => {
+  const activeBookId = useAppStore((s) => s.activeBookId);
+  const books = useAppStore((s) => s.books);
+  const settings = useAppStore((s) => s.settings);
+  const leftOpen = useAppStore((s) => s.leftOpen);
+  const rightOpen = useAppStore((s) => s.rightOpen);
+  const currentLocation = useAppStore((s) => s.currentLocation);
+  const currentChapterTitle = useAppStore((s) => s.currentChapterTitle);
+  const toastMessage = useAppStore((s) => s.toastMessage);
+
+  const setLeftOpen = useAppStore((s) => s.setLeftOpen);
+  const setRightOpen = useAppStore((s) => s.setRightOpen);
+  const setProfileModalOpen = useAppStore((s) => s.setProfileModalOpen);
+  const setSettingsModalOpen = useAppStore((s) => s.setSettingsModalOpen);
+  const setActiveBookToc = useAppStore((s) => s.setActiveBookToc);
+  const setCurrentLocation = useAppStore((s) => s.setCurrentLocation);
+  const refreshBooks = useAppStore((s) => s.refreshBooks);
+  const refreshSettings = useAppStore((s) => s.refreshSettings);
+  const addQuoteFromSnapshot = useAppStore((s) => s.addQuoteFromSnapshot);
+  const openTranslateOverlay = useAppStore((s) => s.openTranslateOverlay);
+  const closeTranslateOverlay = useAppStore((s) => s.closeTranslateOverlay);
+  const openContextMenu = useAppStore((s) => s.openContextMenu);
+  const importBooksFromDialog = useAppStore((s) => s.importBooksFromDialog);
+
+  const activeBook = books.find((b) => b.id === activeBookId) ?? null;
+
+  const viewportContainerRef = useRef<HTMLDivElement | null>(null);
+  const readerMountRef = useRef<HTMLDivElement | null>(null);
+  const saveLocTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [loading, setLoading] = useState(false);
+  const [mountError, setMountError] = useState<string | null>(null);
+  const [pdfZoom, setPdfZoom] = useState<number | 'fit-width'>('fit-width');
+
+  // Mount adapter whenever activeBookId changes
+  useEffect(() => {
+    const mountNode = readerMountRef.current;
+    if (!activeBook || !mountNode) {
+      adapterRef.current?.destroy();
+      adapterRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setMountError(null);
+
+    adapterRef.current?.destroy();
+    const adapter = createReaderAdapter(activeBook.format);
+    adapterRef.current = adapter;
+
+    let initialLocation: LocationHint | undefined;
+    if (activeBook.lastLocationJson) {
+      try {
+        initialLocation = JSON.parse(activeBook.lastLocationJson) as LocationHint;
+      } catch {
+        initialLocation = undefined;
+      }
+    }
+
+    const unsubLoc = adapter.onLocationChange((loc) => {
+      if (cancelled) return;
+      // Close unpinned translate overlay on significant page movement (spec §4.4)
+      setCurrentLocation(loc);
+      if (saveLocTimerRef.current) clearTimeout(saveLocTimerRef.current);
+      saveLocTimerRef.current = setTimeout(() => {
+        void window.glossa.saveReadingLocation(activeBook.id, loc);
+      }, 600);
+    });
+
+    const unsubShortcut = adapter.onShortcutAction((action, snapshot) => {
+      if (cancelled) return;
+      if (action === 'quote') {
+        addQuoteFromSnapshot(snapshot);
+      } else if (action === 'translate') {
+        void openTranslateOverlay(snapshot);
+      }
+    });
+
+    const unsubCtx = adapter.onContextMenu?.((pos, snapshot) => {
+      if (cancelled) return;
+      openContextMenu(pos, snapshot);
+    });
+
+    const bookUrl = `app-book://book/${activeBook.id}`;
+
+    void (async () => {
+      try {
+        const result = await adapter.mount(mountNode, bookUrl, initialLocation);
+        if (cancelled) {
+          adapter.destroy();
+          return;
+        }
+
+        const currentTheme = useAppStore.getState().settings?.readerTheme;
+        if (currentTheme) {
+          adapter.applyTheme(currentTheme);
+        }
+
+        setActiveBookToc(result.toc);
+
+        // Sync extracted metadata/cover/toc/flags back to SQLite (spec §3.1)
+        await window.glossa.updateBookMetadata({
+          bookId: activeBook.id,
+          title: result.title,
+          author: result.author,
+          coverDataUrl: result.coverDataUrl,
+          toc: result.toc,
+          isFixedLayout: result.isFixedLayout,
+          hasTextLayer: result.hasTextLayer
+        });
+        await refreshBooks();
+      } catch (err) {
+        if (!cancelled) {
+          setMountError(err instanceof Error ? err.message : '加载电子书失败');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (saveLocTimerRef.current) clearTimeout(saveLocTimerRef.current);
+      unsubLoc();
+      unsubShortcut();
+      unsubCtx?.();
+      adapter.destroy();
+      if (adapterRef.current === adapter) {
+        adapterRef.current = null;
+      }
+    };
+  }, [activeBookId]);
+
+  // Apply reader theme updates cleanly without remounting
+  useEffect(() => {
+    if (settings?.readerTheme && adapterRef.current) {
+      adapterRef.current.applyTheme(settings.readerTheme);
+    }
+  }, [settings?.readerTheme]);
+
+  const updateThemePatch = async (
+    patch: Partial<{ fontSize: number; lineHeight: number; theme: ReaderThemeMode }>
+  ): Promise<void> => {
+    if (!settings) return;
+    const next = { ...settings.readerTheme, ...patch };
+    await window.glossa.updateSettings({ readerTheme: next });
+    await refreshSettings();
+  };
+
+  const handleZoom = (next: number | 'fit-width'): void => {
+    setPdfZoom(next);
+    adapterRef.current?.setZoom?.(next);
+  };
+
+  const progressPct = Math.round((currentLocation?.progress ?? 0) * 100);
+  const isReflowable = activeBook && activeBook.format !== 'pdf' && !activeBook.isFixedLayout;
+
+  return (
+    <main className="relative flex min-w-0 flex-1 flex-col bg-white">
+      {/* Minimal Swiss top toolbar */}
+      <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#E4E6EB] bg-white px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            title={leftOpen ? '收起左栏' : '展开左栏'}
+            onClick={() => setLeftOpen(!leftOpen)}
+            className="p-1.5 text-[#4B5563] hover:bg-[#F7F7F8] hover:text-[#111318]"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+
+          {activeBook ? (
+            <div className="min-w-0">
+              <span className="truncate text-xs font-semibold text-[#111318]">
+                {activeBook.title}
+              </span>
+              {currentChapterTitle ? (
+                <span className="ml-2 hidden text-xs text-[#767F8E] md:inline">
+                  {currentChapterTitle}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-xs font-semibold tracking-tight text-[#111318]">Glossa</span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {/* Format-appropriate typography / zoom controls */}
+          {isReflowable && settings ? (
+            <div className="mr-1 flex items-center gap-1 border-r border-[#E4E6EB] pr-2">
+              <button
+                type="button"
+                title="减小字号"
+                onClick={() =>
+                  void updateThemePatch({
+                    fontSize: Math.max(13, settings.readerTheme.fontSize - 1)
+                  })
+                }
+                className="p-1 text-[#4B5563] hover:bg-[#F7F7F8]"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="w-6 text-center text-[11px] text-[#4B5563] tabular-nums">
+                {settings.readerTheme.fontSize}
+              </span>
+              <button
+                type="button"
+                title="增大字号"
+                onClick={() =>
+                  void updateThemePatch({
+                    fontSize: Math.min(28, settings.readerTheme.fontSize + 1)
+                  })
+                }
+                className="p-1 text-[#4B5563] hover:bg-[#F7F7F8]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+
+              <div className="ml-1 flex items-center border border-[#E4E6EB]">
+                {(
+                  [
+                    { id: 'light', label: '白' },
+                    { id: 'paper', label: '纸' },
+                    { id: 'dark', label: '夜' }
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => void updateThemePatch({ theme: t.id })}
+                    className={`px-2 py-0.5 text-[11px] ${
+                      settings.readerTheme.theme === t.id
+                        ? 'bg-[#002FA7] text-white'
+                        : 'bg-white text-[#4B5563] hover:bg-[#F7F7F8]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {activeBook?.format === 'pdf' ? (
+            <div className="mr-1 flex items-center gap-1 border-r border-[#E4E6EB] pr-2">
+              <button
+                type="button"
+                title="缩小"
+                onClick={() => {
+                  const base = typeof pdfZoom === 'number' ? pdfZoom : 1.0;
+                  handleZoom(Math.max(0.6, Number((base - 0.15).toFixed(2))));
+                }}
+                className="p-1 text-[#4B5563] hover:bg-[#F7F7F8]"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleZoom('fit-width')}
+                className={`border px-2 py-0.5 text-[11px] ${
+                  pdfZoom === 'fit-width'
+                    ? 'border-[#002FA7] text-[#002FA7]'
+                    : 'border-[#E4E6EB] text-[#4B5563]'
+                }`}
+              >
+                适合宽度
+              </button>
+              <button
+                type="button"
+                title="放大"
+                onClick={() => {
+                  const base = typeof pdfZoom === 'number' ? pdfZoom : 1.0;
+                  handleZoom(Math.min(2.5, Number((base + 0.15).toFixed(2))));
+                }}
+                className="p-1 text-[#4B5563] hover:bg-[#F7F7F8]"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : null}
+
+          {activeBook ? (
+            <>
+              <button
+                type="button"
+                title="添加书签"
+                onClick={onAddCurrentBookmark}
+                className="p-1.5 text-[#4B5563] hover:bg-[#F7F7F8] hover:text-[#002FA7]"
+              >
+                <BookmarkPlus className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                title="本书 AI 设定（BookProfile）"
+                onClick={() => setProfileModalOpen(true)}
+                className="inline-flex items-center gap-1 border border-[#CDD1DA] px-2 py-1 text-xs text-[#111318] hover:border-[#002FA7] hover:text-[#002FA7]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                本书设定
+              </button>
+            </>
+          ) : null}
+
+          <button
+            type="button"
+            title="设置与模型配置"
+            onClick={() => setSettingsModalOpen(true)}
+            className="p-1.5 text-[#4B5563] hover:bg-[#F7F7F8] hover:text-[#111318]"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            title={rightOpen ? '收起 AI 伴读面板' : '展开 AI 伴读面板'}
+            onClick={() => setRightOpen(!rightOpen)}
+            className={`p-1.5 ${
+              rightOpen
+                ? 'bg-[#EEF2FF] text-[#002FA7]'
+                : 'text-[#4B5563] hover:bg-[#F7F7F8] hover:text-[#111318]'
+            }`}
+          >
+            <PanelRight className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Capability notice banners (scanned PDF / fixed-layout EPUB) */}
+      {activeBook && !activeBook.hasTextLayer && activeBook.format === 'pdf' ? (
+        <div className="flex items-center gap-2 border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-1.5 text-xs text-[#92400E]">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>当前为扫描版 PDF，无文本层，AI 引用、翻译与搜索不可用</span>
+        </div>
+      ) : null}
+
+      {activeBook && activeBook.isFixedLayout && activeBook.format !== 'pdf' ? (
+        <div className="flex items-center gap-2 border-b border-[#E4E6EB] bg-[#F7F7F8] px-4 py-1.5 text-xs text-[#4B5563]">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>当前为固定版式 EPUB，仅支持阅读，暂不支持选区引用、翻译与搜索</span>
+        </div>
+      ) : null}
+
+      {/* Main Reading Viewport + Inline Translate Overlay */}
+      <div
+        ref={viewportContainerRef}
+        onMouseDown={() => closeTranslateOverlay(false)}
+        className="relative min-h-0 flex-1 overflow-hidden"
+      >
+        {!activeBook ? (
+          <div className="flex h-full flex-col items-center justify-center px-8 text-center">
+            <BookOpen className="mb-4 h-10 w-10 text-[#CDD1DA]" strokeWidth={1.25} />
+            <h1 className="text-lg font-semibold tracking-tight text-[#111318]">Glossa</h1>
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#767F8E]">
+              本地优先、零打扰的 AI 增强电子书阅读器。导入 EPUB / MOBI / AZW3 / PDF / TXT，
+              划选后按 Q 引用提问，按 T 快速查词译句与语法精析。
+            </p>
+            <button
+              type="button"
+              onClick={() => void importBooksFromDialog()}
+              className="mt-5 border border-[#002FA7] bg-[#002FA7] px-4 py-2 text-xs font-medium text-white hover:bg-[#00227A]"
+            >
+              导入本地电子书
+            </button>
+          </div>
+        ) : (
+          <>
+            <div ref={readerMountRef} className="h-full w-full" />
+
+            {loading ? (
+              <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/85">
+                <div className="inline-flex items-center gap-2 text-xs text-[#4B5563]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#002FA7]" />
+                  正在打开书籍…
+                </div>
+              </div>
+            ) : null}
+
+            {mountError ? (
+              <div className="absolute inset-0 z-20 flex items-center justify-center bg-white p-8">
+                <div className="max-w-md border border-[#FECACA] bg-[#FEF2F2] p-5 text-xs text-[#991B1B]">
+                  <div className="font-semibold">无法打开该书籍</div>
+                  <p className="mt-1.5 leading-relaxed">{mountError}</p>
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+
+        {/* Inline Translation & Syntax Study Overlay */}
+        <TranslateOverlay containerRef={viewportContainerRef} onFollowUpInAi={onFollowUpInAi} />
+
+        {/* Subtle non-blocking corner Toast ("已引用" etc.) */}
+        {toastMessage ? (
+          <div className="pointer-events-none absolute bottom-4 right-4 z-50 border border-[#111318] bg-[#111318] px-3 py-1.5 text-xs text-white">
+            {toastMessage}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Bottom Swiss folio navigation strip */}
+      {activeBook ? (
+        <footer className="flex h-9 shrink-0 items-center justify-between border-t border-[#E4E6EB] bg-white px-4 text-xs text-[#767F8E]">
+          <button
+            type="button"
+            onClick={() => {
+              closeTranslateOverlay(false);
+              void adapterRef.current?.prevSection();
+            }}
+            className="inline-flex items-center gap-1 hover:text-[#111318]"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            {activeBook.format === 'pdf' ? '上一页' : '上一节'}
+          </button>
+
+          <div className="flex items-center gap-3 tabular-nums">
+            {activeBook.format === 'pdf' && currentLocation?.pageNumber ? (
+              <span>第 {currentLocation.pageNumber} 页</span>
+            ) : null}
+            <span>{progressPct}%</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              closeTranslateOverlay(false);
+              void adapterRef.current?.nextSection();
+            }}
+            className="inline-flex items-center gap-1 hover:text-[#111318]"
+          >
+            {activeBook.format === 'pdf' ? '下一页' : '下一节'}
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </footer>
+      ) : null}
+    </main>
+  );
+};
