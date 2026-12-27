@@ -21,6 +21,7 @@ interface ModelFormState {
   apiKey: string;
   hasApiKey: boolean;
   allowInsecureHttp: boolean;
+  supportsVision: boolean;
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -32,6 +33,7 @@ const EMPTY_FORM: ModelFormState = {
   apiKey: '',
   hasApiKey: false,
   allowInsecureHttp: false,
+  supportsVision: false,
   contextWindow: DEFAULT_CONTEXT_WINDOW,
   maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS
 };
@@ -94,6 +96,7 @@ export const SettingsModal: React.FC = () => {
       apiKey: '',
       hasApiKey: m.hasApiKey,
       allowInsecureHttp: Boolean(m.allowInsecureHttp),
+      supportsVision: Boolean(m.supportsVision),
       contextWindow: m.contextWindow,
       maxOutputTokens: m.maxOutputTokens
     });
@@ -109,6 +112,7 @@ export const SettingsModal: React.FC = () => {
       // undefined keeps existing stored key when editing without retyping
       apiKey: editing.apiKey.trim() !== '' ? editing.apiKey.trim() : editing.id ? undefined : '',
       allowInsecureHttp: editing.allowInsecureHttp,
+      supportsVision: editing.supportsVision,
       contextWindow: editing.contextWindow,
       maxOutputTokens: editing.maxOutputTokens
     });
@@ -303,6 +307,11 @@ export const SettingsModal: React.FC = () => {
                             <code className="bg-[#F7F7F8] px-1.5 py-0.5 text-[11px] text-[#4B5563]">
                               {m.modelId}
                             </code>
+                            {m.supportsVision ? (
+                              <span className="border border-[#002FA7]/30 bg-[#EEF2FF] px-1 py-0.5 text-[10px] font-medium text-[#002FA7]">
+                                视觉
+                              </span>
+                            ) : null}
                             {m.hasApiKey ? (
                               <span className="text-[10px] text-[#059669]">已加密存储 Key</span>
                             ) : (
@@ -346,6 +355,17 @@ export const SettingsModal: React.FC = () => {
                   <div className="font-semibold text-[#111318]">
                     {editing.id ? '编辑模型端点' : '新增模型端点'}
                   </div>
+
+                  <label className="flex items-center gap-2 text-xs text-[#111318]">
+                    <input
+                      type="checkbox"
+                      checked={editing.supportsVision}
+                      onChange={(e) =>
+                        setEditing({ ...editing, supportsVision: e.target.checked })
+                      }
+                    />
+                    <span>支持视觉输入（Vision，用于 PDF 按需框选截图翻译与识图问答）</span>
+                  </label>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -411,6 +431,17 @@ export const SettingsModal: React.FC = () => {
                       </span>
                     </label>
                   ) : null}
+
+                  <label className="flex items-center gap-2 text-xs text-[#111318]">
+                    <input
+                      type="checkbox"
+                      checked={editing.supportsVision}
+                      onChange={(e) =>
+                        setEditing({ ...editing, supportsVision: e.target.checked })
+                      }
+                    />
+                    <span>支持视觉输入（Vision，用于 PDF 按需框选截图翻译与识图问答）</span>
+                  </label>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>

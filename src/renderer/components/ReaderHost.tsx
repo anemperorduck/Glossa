@@ -5,6 +5,7 @@ import {
   BookmarkPlus,
   ChevronLeft,
   ChevronRight,
+  Crop,
   Loader2,
   Minus,
   PanelLeft,
@@ -22,7 +23,9 @@ import type {
   ReaderThemeMode
 } from '../../shared/types';
 import { createReaderAdapter } from '../adapters/createAdapter';
+import { isEditableElement } from '../hooks/shortcutMachine';
 import { useAppStore } from '../stores/useAppStore';
+import { PdfSnipOverlay } from './PdfSnipOverlay';
 import { TranslateOverlay } from './TranslateOverlay';
 
 interface ReaderHostProps {
@@ -68,6 +71,26 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
   const [loading, setLoading] = useState(false);
   const [mountError, setMountError] = useState<string | null>(null);
   const [pdfZoom, setPdfZoom] = useState<number | 'fit-width'>('fit-width');
+  const [snipMode, setSnipMode] = useState(false);
+
+  // Reset snip mode on book switch & bind 'S' shortcut for PDF region snip
+  useEffect(() => {
+    setSnipMode(false);
+  }, [activeBookId]);
+
+  useEffect(() => {
+    if (activeBook?.format !== 'pdf') return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (isEditableElement(document.activeElement) || isEditableElement(e.target)) return;
+      if (e.code === 'KeyS') {
+        e.preventDefault();
+        setSnipMode((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeBook?.format]);
 
   // Mount adapter whenever activeBookId changes
   useEffect(() => {
@@ -349,6 +372,19 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
+              <button
+                type="button"
+                title="按需框选 PDF 区域进行视觉识图翻译或问 AI（快捷键 S）"
+                onClick={() => setSnipMode((v) => !v)}
+                className={`ml-1 inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  snipMode
+                    ? 'border-[#002FA7] bg-[#002FA7] text-white'
+                    : 'border-[#CDD1DA] bg-white text-[#111318] hover:border-[#002FA7] hover:text-[#002FA7]'
+                }`}
+              >
+                <Crop className="h-3 w-3" />
+                框选识图
+              </button>
             </div>
           ) : null}
 
@@ -400,9 +436,18 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
 
       {/* Capability notice banners (scanned PDF / fixed-layout EPUB) */}
       {activeBook && !activeBook.hasTextLayer && activeBook.format === 'pdf' ? (
-        <div className="flex items-center gap-2 border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-1.5 text-xs text-[#92400E]">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span>当前为扫描版 PDF，无文本层，AI 引用、翻译与搜索不可用</span>
+        <div className="flex items-center justify-between gap-2 border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-1.5 text-xs text-[#92400E]">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>当前为扫描版 PDF，无文本层，AI 引用、翻译与搜索不可用（可使用「框选识图」或按 S 截图识图）</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSnipMode(true)}
+            className="shrink-0 border border-[#B45309] bg-white px-2 py-0.5 text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7]"
+          >
+            立即框选
+          </button>
         </div>
       ) : null}
 
@@ -458,6 +503,18 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
             ) : null}
           </>
         )}
+
+        {/* On-demand PDF region snip overlay */}
+        {activeBook?.format === 'pdf' ? (
+          <PdfSnipOverlay
+            active={snipMode}
+            containerRef={viewportContainerRef}
+            currentLocation={currentLocation}
+            onQuote={(snap) => addQuoteFromSnapshot(snap)}
+            onTranslate={(snap) => void openTranslateOverlay(snap, 'sentence')}
+            onCancel={() => setSnipMode(false)}
+          />
+        ) : null}
 
         {/* Inline Translation & Syntax Study Overlay */}
         <TranslateOverlay containerRef={viewportContainerRef} onFollowUpInAi={onFollowUpInAi} />

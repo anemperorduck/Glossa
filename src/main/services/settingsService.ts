@@ -22,6 +22,7 @@ interface StoredModelRecord {
   baseUrl: string;
   modelId: string;
   allowInsecureHttp?: boolean;
+  supportsVision?: boolean;
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -114,6 +115,7 @@ export class SettingsService {
       baseUrl: input.baseUrl.trim(),
       modelId: input.modelId.trim(),
       allowInsecureHttp: Boolean(input.allowInsecureHttp),
+      supportsVision: Boolean(input.supportsVision),
       contextWindow: Math.max(1024, Number(input.contextWindow) || DEFAULT_CONTEXT_WINDOW),
       maxOutputTokens: Math.max(256, Number(input.maxOutputTokens) || DEFAULT_MAX_OUTPUT_TOKENS)
     };

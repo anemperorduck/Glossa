@@ -196,7 +196,9 @@ export function registerIpcHandlers(container: MainContainer): void {
 
   ipcMain.handle(IPC_CHANNELS.AI_TRANSLATE, (event, req: TranslateRequest) => {
     assertNonEmptyString(req?.requestId, 'requestId');
-    assertNonEmptyString(req?.selectedText, 'selectedText');
+    if (!req?.imageDataUrl) {
+      assertNonEmptyString(req?.selectedText, 'selectedText');
+    }
     return container.translationService.translate(req, emitToSender(event.sender));
   });
 

@@ -130,6 +130,8 @@ export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNav
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('MODEL_UNBOUND:chat')) {
         setChatError('MODEL_UNBOUND:chat');
+      } else if (msg.includes('MODEL_NO_VISION:chat')) {
+        setChatError('MODEL_NO_VISION:chat');
       } else if (msg.includes('CONTEXT_BLOCKED:')) {
         const parts = msg.split(':');
         setChatError(parts.slice(2).join(':'));
@@ -292,9 +294,19 @@ export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNav
                         >
                           <div className="flex items-center justify-between text-[10px] text-[#767F8E]">
                             <span className="truncate">{q.chapterTitle || '引用原文'}</span>
-                            <span className="tabular-nums">{q.selectedText.length} 字</span>
+                            <span className="tabular-nums">
+                              {q.imageDataUrl ? '截图' : `${q.selectedText.length} 字`}
+                            </span>
                           </div>
-                          <div className="mt-0.5 line-clamp-2 text-[#111318]">{q.selectedText}</div>
+                          {q.imageDataUrl ? (
+                            <img
+                              src={q.imageDataUrl}
+                              alt="PDF 截图引用"
+                              className="mt-1 max-h-24 w-auto max-w-full border border-[#E4E6EB] bg-white object-contain"
+                            />
+                          ) : (
+                            <div className="mt-0.5 line-clamp-2 text-[#111318]">{q.selectedText}</div>
+                          )}
                         </button>
                       ))}
                     </div>
@@ -425,6 +437,18 @@ export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNav
                 去配置
               </button>
             </div>
+          ) : chatError === 'MODEL_NO_VISION:chat' ? (
+            <div className="flex items-center justify-between gap-2">
+              <span>当前对话模型未开启视觉支持（Vision），请在设置中勾选或切换多模态模型</span>
+              <button
+                type="button"
+                onClick={() => setSettingsModalOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1 font-medium text-[#002FA7] underline"
+              >
+                <Settings className="h-3 w-3" />
+                去配置
+              </button>
+            </div>
           ) : (
             <div className="flex items-start justify-between gap-2">
               <span>{chatError}</span>
@@ -483,10 +507,28 @@ export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNav
                   onClick={() => onNavigate(q.locationHint)}
                   className="min-w-0 flex-1 text-left"
                 >
-                  <div className="truncate text-[#111318]">{q.selectedText}</div>
-                  <div className="mt-0.5 text-[10px] text-[#767F8E] tabular-nums">
-                    {q.chapterTitle || '正文'} · {q.selectedText.length} 字
-                  </div>
+                  {q.imageDataUrl ? (
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={q.imageDataUrl}
+                        alt="PDF 截图"
+                        className="h-10 w-14 shrink-0 border border-[#E4E6EB] bg-white object-contain"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-[#111318]">
+                          {q.chapterTitle || 'PDF 框选截图'}
+                        </div>
+                        <div className="text-[10px] text-[#767F8E]">视觉图片引用</div>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="truncate text-[#111318]">{q.selectedText}</div>
+                      <div className="mt-0.5 text-[10px] text-[#767F8E] tabular-nums">
+                        {q.chapterTitle || '正文'} · {q.selectedText.length} 字
+                      </div>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"

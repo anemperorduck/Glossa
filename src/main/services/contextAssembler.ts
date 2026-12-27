@@ -3,6 +3,7 @@ import {
   CHAPTER_MAX_CHARS,
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_OUTPUT_TOKENS,
+  IMAGE_TOKEN_ESTIMATE,
   MAX_HISTORY_TURNS,
   MESSAGE_TOKEN_OVERHEAD,
   TOKEN_SAFETY_MARGIN,
@@ -12,9 +13,13 @@ import type { LlmErrorCode } from '../../shared/ipc';
 import type { BookProfile, ChatMessage, ContextScope, Quote } from '../../shared/types';
 import { renderChatSystemPrompt } from './promptTemplates';
 
+export type LlmMessageContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export interface LlmChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | LlmMessageContentPart[];
 }
 
 export interface AssembleContextInput {
@@ -119,10 +124,14 @@ export function normalizeHistoryTurns(
 }
 
 function formatHistoryUserMessage(msg: ChatMessage): string {
-  // Never re-embed full chapter text in history; keep concise quote preview + question
+  // Never re-embed full chapter text or raw base64 screenshots in history turns
   if (msg.quotes && msg.quotes.length > 0) {
     const quoteBlocks = msg.quotes
-      .map((q, idx) => `[引用 ${idx + 1}] ${q.selectedText.trim()}`)
+      .map((q, idx) =>
+        q.imageDataUrl
+          ? `[图片引用 ${idx + 1}（${q.chapterTitle || 'PDF 截图'}）]`
+          : `[引用 ${idx + 1}] ${q.selectedText.trim()}`
+      )
       .join('\n');
     return `${quoteBlocks}\n\n${msg.content.trim()}`;
   }
@@ -137,7 +146,7 @@ function buildDynamicUserMessage(params: {
   readingProgress: number;
   viewportContextText?: string;
   includeSurrounding: boolean;
-}): string {
+}): string | LlmMessageContentPart[] {
   const {
     scope,
     question,
@@ -152,8 +161,13 @@ function buildDynamicUserMessage(params: {
   const parts: string[] = [];
   parts.push(`【当前阅读位置】章节：${currentChapterTitle || '未知章节'}（进度 ${pct}%）`);
 
+  const imageQuotes: Quote[] = [];
   if (quotes.length > 0) {
     const quoteSections = quotes.map((q, i) => {
+      if (q.imageDataUrl) {
+        imageQuotes.push(q);
+        return `--- 图片引用 ${i + 1}（${q.chapterTitle || currentChapterTitle || 'PDF 截图'}）---\n（详见随附截图 ${imageQuotes.length}）`;
+      }
       const lines: string[] = [];
       lines.push(`--- 引用 ${i + 1}（${q.chapterTitle || currentChapterTitle || '正文'}）---`);
       if (includeSurrounding && q.surroundingBefore.trim()) {
@@ -165,17 +179,44 @@ function buildDynamicUserMessage(params: {
       }
       return lines.join('\n');
     });
-    parts.push(`【用户选中的引用原文】\n${quoteSections.join('\n\n')}`);
+    parts.push(`【用户选中的引用材料】\n${quoteSections.join('\n\n')}`);
   } else if (scope === 'selection_with_context' && viewportContextText?.trim()) {
     parts.push(`【当前视口附近正文】\n<viewport_context>\n${viewportContextText.trim()}\n</viewport_context>`);
   }
 
   parts.push(`【用户提问】\n${question.trim()}`);
-  return parts.join('\n\n');
+  const textBody = parts.join('\n\n');
+
+  if (imageQuotes.length === 0) {
+    return textBody;
+  }
+
+  return [
+    { type: 'text', text: textBody },
+    ...imageQuotes.map((q) => ({
+      type: 'image_url' as const,
+      image_url: { url: q.imageDataUrl! }
+    }))
+  ];
+}
+
+function estimateContentTokens(content: string | LlmMessageContentPart[]): number {
+  if (typeof content === 'string') {
+    return estimateTokens(content, MESSAGE_TOKEN_OVERHEAD);
+  }
+  let total = MESSAGE_TOKEN_OVERHEAD;
+  for (const part of content) {
+    if (part.type === 'text') {
+      total += estimateTokens(part.text, 0);
+    } else if (part.type === 'image_url') {
+      total += IMAGE_TOKEN_ESTIMATE;
+    }
+  }
+  return total;
 }
 
 function totalMessageTokens(messages: LlmChatMessage[]): number {
-  return messages.reduce((sum, m) => sum + estimateTokens(m.content, MESSAGE_TOKEN_OVERHEAD), 0);
+  return messages.reduce((sum, m) => sum + estimateContentTokens(m.content), 0);
 }
 
 export function assembleChatContext(input: AssembleContextInput): AssembleContextResult {

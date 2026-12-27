@@ -95,6 +95,7 @@ export interface ChatThread {
 export interface Quote {
   id: string;
   selectedText: string;
+  imageDataUrl?: string; // Optional high-DPI PDF region snip (data:image/webp|png;base64,...)
   surroundingBefore: string;
   surroundingAfter: string;
   chapterTitle: string;
@@ -135,6 +136,7 @@ export interface AnchorRect {
 
 export interface SelectionSnapshot {
   selectedText: string; // cleaned via PDF coordinate line-height cleaner when format === 'pdf'
+  imageDataUrl?: string; // populated when created via PDF on-demand region snip
   surroundingBefore: string;
   surroundingAfter: string;
   chapterTitle: string;

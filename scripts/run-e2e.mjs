@@ -218,10 +218,18 @@ async function main() {
       const parsed = JSON.parse(body);
       const model = parsed.model;
       const sys = (parsed.messages || []).find((m) => m.role === 'system')?.content || '';
-      llmCalls.push({ model, sys });
+      const lastUserContent = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user')?.content;
+      const hasImagePart =
+        Array.isArray(lastUserContent) &&
+        lastUserContent.some((p) => p.type === 'image_url' && String(p.image_url?.url || '').startsWith('data:image/'));
+      llmCalls.push({ model, sys, hasImagePart });
 
       let reply = '这是来自模拟对话模型的严谨回答。';
-      if (model === 'mock-translate') {
+      if (hasImagePart && model === 'mock-translate') {
+        reply = '视觉识图译文：扫描区域已成功识别并翻译。';
+      } else if (hasImagePart && model === 'mock-chat') {
+        reply = '视觉问答回复：已收到你截取的 PDF 图像并解析完毕。';
+      } else if (model === 'mock-translate') {
         reply = sys.includes('音标')
           ? '/sɪˈrɛndɪpɪti/ n. 意外发现珍宝的运气\n语境释义：机缘巧合。'
           : '虽然系统出现故障，但日志依然保持完整。';
@@ -317,6 +325,7 @@ async function main() {
         baseUrl,
         modelId: 'mock-chat',
         apiKey: 'sk-e2e-secret-9999',
+        supportsVision: true,
         contextWindow: 32768,
         maxOutputTokens: 4096
       });
@@ -325,6 +334,7 @@ async function main() {
         baseUrl,
         modelId: 'mock-translate',
         apiKey: 'sk-e2e-secret-8888',
+        supportsVision: true,
         contextWindow: 16384,
         maxOutputTokens: 2048
       });
@@ -533,7 +543,31 @@ async function main() {
     await page.waitForSelector('text=当前为扫描版 PDF，无文本层，AI 引用、翻译与搜索不可用', {
       timeout: 15000
     });
+    await page.waitForSelector('.glossa-pdf-page canvas', { timeout: 10000 });
     console.log('[E2E] PASS: Scanned PDF detected accurately with warning banner');
+
+    // --- Gate F: On-demand PDF Region Snip + Vision Translate & Vision Chat ---
+    await page.click('button:has-text("框选识图")');
+    await page.waitForSelector('[data-testid="pdf-snip-overlay"]', { timeout: 5000 });
+    const canvasBox = await page.locator('.glossa-pdf-page canvas').first().boundingBox();
+    assert.ok(canvasBox && canvasBox.width > 50, 'PDF canvas must have visible bounds for region snip');
+    await page.mouse.move(canvasBox.x + 20, canvasBox.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(canvasBox.x + 180, canvasBox.y + 120, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForSelector('button:has-text("翻译截图 (T)")', { timeout: 5000 });
+    await page.click('button:has-text("翻译截图 (T)")');
+    await page.waitForSelector('text=视觉识图译文：扫描区域已成功识别并翻译。', { timeout: 8000 });
+    assert.equal(llmCalls[llmCalls.length - 1].hasImagePart, true, 'Vision translate must send image_url');
+
+    // Follow up screenshot directly in AI chat
+    await page.click('button:has-text("转入 AI 追问")');
+    await page.waitForSelector('text=视觉图片引用', { timeout: 5000 });
+    await page.fill('textarea[placeholder*="输入问题"]', '请解析这张扫描图');
+    await page.click('button:has-text("发送")');
+    await page.waitForSelector('text=视觉问答回复：已收到你截取的 PDF 图像并解析完毕。', { timeout: 8000 });
+    assert.equal(llmCalls[llmCalls.length - 1].hasImagePart, true, 'Vision chat must send image_url');
+    console.log('[E2E] PASS: PDF on-demand region snip + Vision translate & Vision AI chat');
 
     console.log('\n[E2E] ALL ELECTRON END-TO-END GATES PASSED!');
   } finally {

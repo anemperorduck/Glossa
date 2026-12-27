@@ -19,6 +19,7 @@ import {
 import type { LlmError, LlmGateway } from './llmGateway';
 import {
   renderAnalyzeSentenceSystemPrompt,
+  renderTranslateImageSystemPrompt,
   renderTranslateSentenceSystemPrompt,
   renderTranslateUserPayload,
   renderTranslateWordSystemPrompt
@@ -84,6 +85,87 @@ export class TranslationService {
     }
 
     const { config, apiKey } = resolved;
+
+    // --- Multimodal Vision branch for PDF on-demand region snips ---
+    if (req.imageDataUrl) {
+      if (!config.supportsVision) {
+        throw new Error('MODEL_NO_VISION:translate');
+      }
+
+      const promptVersion = PROMPT_VERSIONS.TRANSLATE_IMAGE;
+      const cacheKey = buildTranslationCacheKey({
+        mode: 'sentence',
+        selectedText: req.imageDataUrl,
+        surroundingBefore: '',
+        surroundingAfter: '',
+        targetLang: req.targetLang,
+        providerId: config.id,
+        modelId: config.modelId,
+        promptVersion
+      });
+
+      if (!req.bypassCache) {
+        const cached = this.translationsRepo.get(cacheKey);
+        if (cached !== null) {
+          return { cached: true, translatedText: cached };
+        }
+      }
+
+      const systemPrompt = renderTranslateImageSystemPrompt(req.targetLang);
+      const maxOutputTokens = config.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS;
+      const imageUrl = req.imageDataUrl;
+
+      void (async () => {
+        try {
+          const finalText = await this.llmGateway.streamChatCompletion({
+            requestId: req.requestId,
+            baseUrl: config.baseUrl,
+            apiKey,
+            allowInsecureHttp: config.allowInsecureHttp,
+            modelId: config.modelId,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: `请识别并翻译/解释这张 PDF 截图中的内容（目标语言：${req.targetLang}）。` },
+                  { type: 'image_url', image_url: { url: imageUrl } }
+                ]
+              }
+            ],
+            temperature: 0.2,
+            maxTokens: maxOutputTokens,
+            onDelta: (delta) => {
+              emit({ requestId: req.requestId, type: 'delta', text: delta });
+            }
+          });
+
+          const cleaned = finalText.trim();
+          if (cleaned) {
+            this.translationsRepo.set({
+              cacheKey,
+              mode: 'sentence',
+              translatedText: cleaned,
+              targetLang: req.targetLang,
+              modelId: config.modelId,
+              promptVersion
+            });
+          }
+          emit({ requestId: req.requestId, type: 'done', finalText: cleaned });
+        } catch (err) {
+          const llmErr = err as LlmError;
+          emit({
+            requestId: req.requestId,
+            type: 'error',
+            code: (llmErr.code as LlmErrorCode) || 'NETWORK_ERROR',
+            message: llmErr.message || '识图翻译失败'
+          });
+        }
+      })();
+
+      return { cached: false };
+    }
+
     const promptVersion =
       req.mode === 'word'
         ? PROMPT_VERSIONS.TRANSLATE_WORD

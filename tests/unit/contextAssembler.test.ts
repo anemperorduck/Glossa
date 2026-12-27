@@ -250,4 +250,52 @@ describe('ContextAssembler & Prefix Caching', () => {
     const roles = res.messages.map((m) => m.role);
     expect(roles[roles.length - 1]).toBe('user');
   });
+
+  it('builds OpenAI Vision content parts for PDF snip image quotes and strips base64 from history', () => {
+    const imgDataUrl = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+    const imgQuote: Quote = {
+      id: 'q-img',
+      selectedText: '[PDF 框选截图 · 第 2 页]',
+      imageDataUrl: imgDataUrl,
+      surroundingBefore: '',
+      surroundingAfter: '',
+      chapterTitle: '第 2 页（截图）',
+      locationHint: { format: 'pdf', pageNumber: 2, progress: 0.2 },
+      createdAt: 1000
+    };
+
+    const res = assembleChatContext({
+      bookTitle: 'Paper PDF',
+      bookAuthor: 'Researcher',
+      tocOutline: '',
+      profile: sampleProfile,
+      scope: 'quotes_only',
+      question: '请解释图中的公式含义',
+      quotes: [imgQuote],
+      history: [
+        {
+          ...makeMsg('user', '上一轮的截图问题'),
+          quotes: [imgQuote]
+        },
+        makeMsg('assistant', '上一轮的回答')
+      ],
+      currentChapterTitle: '第 2 页',
+      readingProgress: 0.2
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // History turn must NOT re-embed raw base64 data URLs
+    const histUser = res.messages[1];
+    expect(typeof histUser.content).toBe('string');
+    expect(histUser.content as string).not.toContain('data:image/');
+
+    // Current user turn MUST be a multimodal array containing text + image_url
+    const currUser = res.messages[res.messages.length - 1];
+    expect(Array.isArray(currUser.content)).toBe(true);
+    const parts = currUser.content as Array<{ type: string; image_url?: { url: string } }>;
+    expect(parts[0].type).toBe('text');
+    expect(parts[1]).toEqual({ type: 'image_url', image_url: { url: imgDataUrl } });
+  });
 });

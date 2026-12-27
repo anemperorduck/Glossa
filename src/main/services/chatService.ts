@@ -16,7 +16,7 @@ import type { BooksRepository } from '../db/repositories/booksRepo';
 import type { MessagesRepository } from '../db/repositories/messagesRepo';
 import type { ProfilesRepository } from '../db/repositories/profilesRepo';
 import type { ThreadsRepository } from '../db/repositories/threadsRepo';
-import { assembleChatContext } from './contextAssembler';
+import { assembleChatContext, type LlmChatMessage } from './contextAssembler';
 import { parseGeneratedBookProfile } from './jsonExtractor';
 import type { LlmError, LlmGateway } from './llmGateway';
 import {
@@ -42,6 +42,9 @@ export class ChatService {
     const resolved = this.settingsService.resolveModelForRole('chat');
     if (!resolved) {
       throw new Error('MODEL_UNBOUND:chat');
+    }
+    if (req.quotes.some((q) => Boolean(q.imageDataUrl)) && !resolved.config.supportsVision) {
+      throw new Error('MODEL_NO_VISION:chat');
     }
 
     const book = this.booksRepo.getById(req.bookId);
@@ -177,6 +180,9 @@ export class ChatService {
     }
 
     const userMsg = threadMessages[userIdx];
+    if (userMsg.quotes.some((q) => Boolean(q.imageDataUrl)) && !resolved.config.supportsVision) {
+      throw new Error('MODEL_NO_VISION:chat');
+    }
     const priorHistory = threadMessages.slice(0, userIdx);
     const book = this.booksRepo.getById(assistantMsg.bookId);
     if (!book) {
@@ -287,7 +293,7 @@ export class ChatService {
   private runAssistantStream(params: {
     requestId: string;
     assistantMessageId: string;
-    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+    messages: LlmChatMessage[];
     config: { baseUrl: string; modelId: string; allowInsecureHttp?: boolean; maxOutputTokens: number };
     apiKey?: string;
     emit: (event: StreamEvent) => void;

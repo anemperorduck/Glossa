@@ -120,28 +120,36 @@ export const TranslateOverlay: React.FC<TranslateOverlayProps> = ({
         }`}
       >
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => void switchTranslateMode('word')}
-            className={`px-2 py-0.5 text-[11px] font-medium transition-colors ${
-              overlay.mode === 'word'
-                ? 'bg-[#002FA7] text-white'
-                : 'text-[#4B5563] hover:bg-[#E4E6EB]'
-            }`}
-          >
-            查词 / 短语
-          </button>
-          <button
-            type="button"
-            onClick={() => void switchTranslateMode('sentence')}
-            className={`px-2 py-0.5 text-[11px] font-medium transition-colors ${
-              overlay.mode === 'sentence'
-                ? 'bg-[#002FA7] text-white'
-                : 'text-[#4B5563] hover:bg-[#E4E6EB]'
-            }`}
-          >
-            整句翻译
-          </button>
+          {overlay.snapshot.imageDataUrl ? (
+            <span className="bg-[#002FA7] px-2 py-0.5 text-[11px] font-medium text-white">
+              视觉识图翻译
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => void switchTranslateMode('word')}
+                className={`px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  overlay.mode === 'word'
+                    ? 'bg-[#002FA7] text-white'
+                    : 'text-[#4B5563] hover:bg-[#E4E6EB]'
+                }`}
+              >
+                查词 / 短语
+              </button>
+              <button
+                type="button"
+                onClick={() => void switchTranslateMode('sentence')}
+                className={`px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  overlay.mode === 'sentence'
+                    ? 'bg-[#002FA7] text-white'
+                    : 'text-[#4B5563] hover:bg-[#E4E6EB]'
+                }`}
+              >
+                整句翻译
+              </button>
+            </>
+          )}
           {overlay.cached ? (
             <span className="ml-1 text-[10px] text-[#767F8E]">缓存</span>
           ) : null}
@@ -183,28 +191,38 @@ export const TranslateOverlay: React.FC<TranslateOverlayProps> = ({
         </div>
       </div>
 
-      {/* Collapsible original source */}
-      <div className="border-b border-[#E4E6EB] px-3 py-1.5">
-        <button
-          type="button"
-          onClick={() => setShowSource((v) => !v)}
-          className="flex w-full items-center justify-between text-left text-[11px] text-[#767F8E] hover:text-[#111318]"
-        >
-          <span className="truncate pr-2">
-            原文：{overlay.snapshot.selectedText}
-          </span>
+      {/* Collapsible original source or cropped PDF image preview */}
+      {overlay.snapshot.imageDataUrl ? (
+        <div className="border-b border-[#E4E6EB] bg-[#F7F7F8] px-3 py-2">
+          <img
+            src={overlay.snapshot.imageDataUrl}
+            alt="PDF 框选截图"
+            className="max-h-28 w-auto max-w-full border border-[#E4E6EB] bg-white object-contain"
+          />
+        </div>
+      ) : (
+        <div className="border-b border-[#E4E6EB] px-3 py-1.5">
+          <button
+            type="button"
+            onClick={() => setShowSource((v) => !v)}
+            className="flex w-full items-center justify-between text-left text-[11px] text-[#767F8E] hover:text-[#111318]"
+          >
+            <span className="truncate pr-2">
+              原文：{overlay.snapshot.selectedText}
+            </span>
+            {showSource ? (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            )}
+          </button>
           {showSource ? (
-            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-          )}
-        </button>
-        {showSource ? (
-          <div className="mt-1.5 max-h-24 overflow-y-auto border-l-2 border-[#CDD1DA] pl-2 text-xs leading-relaxed text-[#4B5563]">
-            {overlay.snapshot.selectedText}
-          </div>
-        ) : null}
-      </div>
+            <div className="mt-1.5 max-h-24 overflow-y-auto border-l-2 border-[#CDD1DA] pl-2 text-xs leading-relaxed text-[#4B5563]">
+              {overlay.snapshot.selectedText}
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {/* Main translation body (rendered strictly as safe text, never raw HTML) */}
       <div className="flex-1 overflow-y-auto px-3 py-3 text-[13px] leading-relaxed text-[#111318]">
@@ -218,6 +236,18 @@ export const TranslateOverlay: React.FC<TranslateOverlayProps> = ({
             >
               <Settings className="h-3.5 w-3.5" />
               去配置翻译模型
+            </button>
+          </div>
+        ) : overlay.error === 'MODEL_NO_VISION:translate' ? (
+          <div className="py-2 text-xs text-[#4B5563]">
+            <p>当前翻译模型未开启「支持视觉输入（Vision）」，无法直接识别截图。请在设置中勾选该模型的视觉能力，或绑定视觉模型（如本地 qwen3.5:2b / qwen3-vl:2b 或云端多模态模型）。</p>
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
+              className="mt-2 inline-flex items-center gap-1 border border-[#002FA7] bg-[#002FA7] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#00227A]"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              去配置视觉模型
             </button>
           </div>
         ) : overlay.error ? (
@@ -281,7 +311,7 @@ export const TranslateOverlay: React.FC<TranslateOverlayProps> = ({
       {/* Footer actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E6EB] bg-[#F7F7F8] px-3 py-2">
         <div className="flex items-center gap-1.5">
-          {overlay.mode === 'sentence' ? (
+          {overlay.mode === 'sentence' && !overlay.snapshot.imageDataUrl ? (
             <button
               type="button"
               onClick={() => void triggerAnalyzeSentence(false)}

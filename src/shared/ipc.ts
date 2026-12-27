@@ -30,6 +30,7 @@ export interface ModelEndpointConfig {
   modelId: string;
   hasApiKey: boolean; // Renderer never receives plaintext API keys
   allowInsecureHttp?: boolean;
+  supportsVision?: boolean; // Enables multimodal PDF region snip translation & chat
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -41,6 +42,7 @@ export interface ModelEndpointUpsertInput {
   modelId: string;
   apiKey?: string; // undefined = keep existing key; '' = clear key
   allowInsecureHttp?: boolean;
+  supportsVision?: boolean;
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -96,6 +98,7 @@ export interface TranslateRequest {
   requestId: string;
   mode: TranslateMode;
   selectedText: string;
+  imageDataUrl?: string;
   surroundingBefore: string;
   surroundingAfter: string;
   targetLang: string;
@@ -105,6 +108,7 @@ export interface TranslateRequest {
 export interface AnalyzeSentenceRequest {
   requestId: string;
   selectedText: string;
+  imageDataUrl?: string;
   surroundingBefore: string;
   surroundingAfter: string;
   targetLang: string;

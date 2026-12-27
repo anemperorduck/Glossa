@@ -384,6 +384,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const quote: Quote = {
       id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       selectedText: snapshot.selectedText,
+      imageDataUrl: snapshot.imageDataUrl,
       surroundingBefore: snapshot.surroundingBefore,
       surroundingAfter: snapshot.surroundingAfter,
       chapterTitle: snapshot.chapterTitle,
@@ -395,7 +396,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       pendingQuotes: [...s.pendingQuotes, quote],
       rightOpen: true
     }));
-    get().showToast('已引用');
+    get().showToast(snapshot.imageDataUrl ? '已引用截图' : '已引用');
   },
 
   removeQuote: (quoteId) => {
@@ -761,6 +762,7 @@ async function startTranslateRequest(
       requestId,
       mode,
       selectedText: snapshot.selectedText,
+      imageDataUrl: snapshot.imageDataUrl,
       surroundingBefore: snapshot.surroundingBefore,
       surroundingAfter: snapshot.surroundingAfter,
       targetLang,
@@ -784,11 +786,16 @@ async function startTranslateRequest(
     const latest = get().translateOverlay;
     if (!latest || latest.activeRequestId !== requestId) return;
     const msg = err instanceof Error ? err.message : String(err);
+    const normalizedErr = msg.includes('MODEL_UNBOUND:translate')
+      ? 'MODEL_UNBOUND:translate'
+      : msg.includes('MODEL_NO_VISION:translate')
+        ? 'MODEL_NO_VISION:translate'
+        : msg;
     set({
       translateOverlay: {
         ...latest,
         loading: false,
-        error: msg.includes('MODEL_UNBOUND:translate') ? 'MODEL_UNBOUND:translate' : msg
+        error: normalizedErr
       }
     });
   }
