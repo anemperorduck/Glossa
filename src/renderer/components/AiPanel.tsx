@@ -18,6 +18,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { renderSafeMarkdownHtml } from '../utils/markdown';
 
 interface AiPanelProps {
+  width: number;
   adapterRef: React.RefObject<ReaderAdapter | null>;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   onNavigate: (loc: LocationHint) => void;
@@ -29,7 +30,7 @@ const SCOPE_LABELS: Record<ContextScope, string> = {
   current_chapter: '附带当前章'
 };
 
-export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNavigate }) => {
+export const AiPanel: React.FC<AiPanelProps> = ({ width, adapterRef, composerRef, onNavigate }) => {
   const activeBookId = useAppStore((s) => s.activeBookId);
   const books = useAppStore((s) => s.books);
   const threads = useAppStore((s) => s.threads);
@@ -218,7 +219,11 @@ export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNav
   };
 
   return (
-    <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-[#E4E6EB] bg-white">
+    <aside
+      data-testid="right-sidebar"
+      style={{ width }}
+      className="flex h-full shrink-0 flex-col bg-white"
+    >
       {/* Top thread bar */}
       <div className="flex items-center gap-1.5 border-b border-[#E4E6EB] bg-[#F7F7F8] px-3 py-2">
         <select
@@ -352,9 +357,26 @@ export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNav
                   </div>
                 ) : null}
 
-                {/* Assistant actions */}
+                {/* Assistant actions + real token usage */}
                 {msg.status !== 'streaming' ? (
-                  <div className="mt-2.5 flex items-center gap-2 border-t border-[#E4E6EB] pt-2 text-[11px] text-[#767F8E]">
+                  <div className="mt-2.5 space-y-1.5 border-t border-[#E4E6EB] pt-2">
+                    {msg.contextMeta?.usage ? (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[#767F8E] tabular-nums">
+                        <span>输入 {msg.contextMeta.usage.promptTokens}</span>
+                        {msg.contextMeta.usage.cachedTokens ? (
+                          <span className="text-[#059669]">
+                            缓存命中 {msg.contextMeta.usage.cachedTokens}
+                          </span>
+                        ) : null}
+                        {msg.contextMeta.usage.reasoningTokens ? (
+                          <span className="text-[#B45309]">
+                            思考 {msg.contextMeta.usage.reasoningTokens}
+                          </span>
+                        ) : null}
+                        <span>输出 {msg.contextMeta.usage.completionTokens}</span>
+                      </div>
+                    ) : null}
+                    <div className="flex items-center gap-2 text-[11px] text-[#767F8E]">
                     {msg.content ? (
                       <button
                         type="button"
@@ -389,6 +411,7 @@ export const AiPanel: React.FC<AiPanelProps> = ({ adapterRef, composerRef, onNav
                       <RotateCcw className="h-3 w-3" />
                       重试
                     </button>
+                    </div>
                   </div>
                 ) : null}
 

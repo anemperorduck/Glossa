@@ -23,6 +23,8 @@ interface StoredModelRecord {
   modelId: string;
   allowInsecureHttp?: boolean;
   supportsVision?: boolean;
+  thinkingMode?: 'default' | 'enabled' | 'disabled';
+  reasoningEffort?: 'low' | 'medium' | 'high';
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -116,6 +118,8 @@ export class SettingsService {
       modelId: input.modelId.trim(),
       allowInsecureHttp: Boolean(input.allowInsecureHttp),
       supportsVision: Boolean(input.supportsVision),
+      thinkingMode: input.thinkingMode || 'default',
+      reasoningEffort: input.reasoningEffort || 'medium',
       contextWindow: Math.max(1024, Number(input.contextWindow) || DEFAULT_CONTEXT_WINDOW),
       maxOutputTokens: Math.max(256, Number(input.maxOutputTokens) || DEFAULT_MAX_OUTPUT_TOKENS)
     };

@@ -71,7 +71,20 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
   const [loading, setLoading] = useState(false);
   const [mountError, setMountError] = useState<string | null>(null);
   const [pdfZoom, setPdfZoom] = useState<number | 'fit-width'>('fit-width');
+  const [pdfEffectiveScale, setPdfEffectiveScale] = useState<number>(1);
   const [snipMode, setSnipMode] = useState(false);
+  const fontWheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Global highest-priority safety net: prevent Chromium native Ctrl/Cmd+Wheel page zoom anywhere
+  useEffect(() => {
+    const onGlobalWheel = (e: WheelEvent): void => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('wheel', onGlobalWheel, { passive: false, capture: true });
+    return () => window.removeEventListener('wheel', onGlobalWheel, true);
+  }, []);
 
   // Reset snip mode on book switch & bind 'S' shortcut for PDF region snip
   useEffect(() => {
@@ -142,6 +155,29 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
       openContextMenu(pos, snapshot);
     });
 
+    const unsubZoom = adapter.onZoomChange?.((scale) => {
+      if (cancelled) return;
+      setPdfEffectiveScale(scale);
+      setPdfZoom(scale);
+    });
+
+    const unsubWheelZoom = adapter.onWheelZoom?.((deltaY) => {
+      if (cancelled) return;
+      const currSettings = useAppStore.getState().settings;
+      if (!currSettings) return;
+      const step = deltaY < 0 ? 1 : -1;
+      const nextSize = Math.max(12, Math.min(36, currSettings.readerTheme.fontSize + step));
+      if (nextSize === currSettings.readerTheme.fontSize) return;
+      const nextTheme = { ...currSettings.readerTheme, fontSize: nextSize };
+      // Immediate visual feedback without waiting for IPC roundtrip
+      adapter.applyTheme(nextTheme);
+      useAppStore.setState({ settings: { ...currSettings, readerTheme: nextTheme } });
+      if (fontWheelTimerRef.current) clearTimeout(fontWheelTimerRef.current);
+      fontWheelTimerRef.current = setTimeout(() => {
+        void window.glossa.updateSettings({ readerTheme: nextTheme });
+      }, 250);
+    });
+
     const bookUrl = `app-book://book/${activeBook.id}`;
 
     void (async () => {
@@ -184,9 +220,12 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
     return () => {
       cancelled = true;
       if (saveLocTimerRef.current) clearTimeout(saveLocTimerRef.current);
+      if (fontWheelTimerRef.current) clearTimeout(fontWheelTimerRef.current);
       unsubLoc();
       unsubShortcut();
       unsubCtx?.();
+      unsubZoom?.();
+      unsubWheelZoom?.();
       adapter.destroy();
       if (adapterRef.current === adapter) {
         adapterRef.current = null;
@@ -226,30 +265,38 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-white">
       {/* Minimal Swiss top toolbar */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#E4E6EB] bg-white px-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#E4E6EB] bg-white px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           <button
             type="button"
             title={leftOpen ? '收起左栏' : '展开左栏'}
             onClick={() => setLeftOpen(!leftOpen)}
-            className="p-1.5 text-[#4B5563] hover:bg-[#F7F7F8] hover:text-[#111318]"
+            className="shrink-0 p-1.5 text-[#4B5563] hover:bg-[#F7F7F8] hover:text-[#111318]"
           >
             <PanelLeft className="h-4 w-4" />
           </button>
 
           {activeBook ? (
-            <div className="min-w-0">
-              <span className="truncate text-xs font-semibold text-[#111318]">
+            <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
+              <span
+                className="block min-w-0 truncate text-xs font-semibold text-[#111318]"
+                title={activeBook.title}
+              >
                 {activeBook.title}
               </span>
               {currentChapterTitle ? (
-                <span className="ml-2 hidden text-xs text-[#767F8E] md:inline">
+                <span
+                  className="hidden min-w-0 shrink truncate text-xs text-[#767F8E] lg:block"
+                  title={currentChapterTitle}
+                >
                   {currentChapterTitle}
                 </span>
               ) : null}
             </div>
           ) : (
-            <span className="text-xs font-semibold tracking-tight text-[#111318]">Glossa</span>
+            <span className="truncate text-xs font-semibold tracking-tight text-[#111318]">
+              Glossa
+            </span>
           )}
         </div>
 
@@ -341,10 +388,10 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
             <div className="mr-1 flex items-center gap-1 border-r border-[#E4E6EB] pr-2">
               <button
                 type="button"
-                title="缩小"
+                title="缩小（也可按 Ctrl + 滚轮缩放）"
                 onClick={() => {
-                  const base = typeof pdfZoom === 'number' ? pdfZoom : 1.0;
-                  handleZoom(Math.max(0.6, Number((base - 0.15).toFixed(2))));
+                  const base = typeof pdfZoom === 'number' ? pdfZoom : pdfEffectiveScale;
+                  handleZoom(Math.max(0.4, Number((base - 0.15).toFixed(2))));
                 }}
                 className="p-1 text-[#4B5563] hover:bg-[#F7F7F8]"
               >
@@ -352,21 +399,22 @@ export const ReaderHost: React.FC<ReaderHostProps> = ({
               </button>
               <button
                 type="button"
+                title="恢复适合宽度（当前支持 Ctrl + 滚轮自由缩放）"
                 onClick={() => handleZoom('fit-width')}
-                className={`border px-2 py-0.5 text-[11px] ${
+                className={`border px-2 py-0.5 text-[11px] tabular-nums ${
                   pdfZoom === 'fit-width'
                     ? 'border-[#002FA7] text-[#002FA7]'
                     : 'border-[#E4E6EB] text-[#4B5563]'
                 }`}
               >
-                适合宽度
+                {pdfZoom === 'fit-width' ? '适合宽度' : `${Math.round(pdfEffectiveScale * 100)}%`}
               </button>
               <button
                 type="button"
-                title="放大"
+                title="放大（也可按 Ctrl + 滚轮缩放）"
                 onClick={() => {
-                  const base = typeof pdfZoom === 'number' ? pdfZoom : 1.0;
-                  handleZoom(Math.min(2.5, Number((base + 0.15).toFixed(2))));
+                  const base = typeof pdfZoom === 'number' ? pdfZoom : pdfEffectiveScale;
+                  handleZoom(Math.min(4.0, Number((base + 0.15).toFixed(2))));
                 }}
                 className="p-1 text-[#4B5563] hover:bg-[#F7F7F8]"
               >

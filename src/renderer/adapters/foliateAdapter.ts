@@ -111,6 +111,7 @@ export class FoliateReaderAdapter implements ReaderAdapter {
   private locationListeners = new Set<(loc: LocationHint) => void>();
   private shortcutListeners = new Set<(action: 'quote' | 'translate', snapshot: SelectionSnapshot) => void>();
   private contextMenuListeners = new Set<(pos: { x: number; y: number }, snapshot: SelectionSnapshot) => void>();
+  private wheelZoomListeners = new Set<(deltaY: number) => void>();
   private cleanupFns: Array<() => void> = [];
   private docCleanups = new WeakMap<Document, () => void>();
 
@@ -254,6 +255,7 @@ export class FoliateReaderAdapter implements ReaderAdapter {
     this.locationListeners.clear();
     this.shortcutListeners.clear();
     this.contextMenuListeners.clear();
+    this.wheelZoomListeners.clear();
   }
 
   async goTo(location: LocationHint): Promise<void> {
@@ -536,6 +538,11 @@ export class FoliateReaderAdapter implements ReaderAdapter {
     return () => this.contextMenuListeners.delete(cb);
   }
 
+  onWheelZoom(cb: (deltaY: number) => void): () => void {
+    this.wheelZoomListeners.add(cb);
+    return () => this.wheelZoomListeners.delete(cb);
+  }
+
   /**
    * Defense-in-depth Layer 1: intercept foliate-js section.load() so chapter XHTML/HTML
    * is parsed and stripped of <script>, on*, remote imgs, etc. BEFORE the iframe opens it.
@@ -619,6 +626,18 @@ export class FoliateReaderAdapter implements ReaderAdapter {
     };
 
     const onWheel = (e: WheelEvent): void => {
+      // Highest priority: Ctrl/Cmd + Wheel adjusts reading font size (never scrolls or turns page)
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.deltaY !== 0) {
+          for (const cb of this.wheelZoomListeners) {
+            cb(e.deltaY);
+          }
+        }
+        return;
+      }
+
       if (!this.view?.renderer || this.isFixedLayout) return;
       const flow = this.themeOpts.flow ?? 'scrolled';
       const now = Date.now();
@@ -668,12 +687,12 @@ export class FoliateReaderAdapter implements ReaderAdapter {
     };
 
     doc.addEventListener('keydown', onKeyDown, true);
-    doc.addEventListener('wheel', onWheel, { passive: false });
+    doc.addEventListener('wheel', onWheel, { passive: false, capture: true });
     doc.addEventListener('contextmenu', onContextMenu, true);
 
     this.docCleanups.set(doc, () => {
       doc.removeEventListener('keydown', onKeyDown, true);
-      doc.removeEventListener('wheel', onWheel);
+      doc.removeEventListener('wheel', onWheel, true);
       doc.removeEventListener('contextmenu', onContextMenu, true);
     });
   }

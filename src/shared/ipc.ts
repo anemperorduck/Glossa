@@ -9,8 +9,12 @@ import type {
   LocationHint,
   Quote,
   ReaderThemeOptions,
+  TokenUsage,
   TranslateMode
 } from './types';
+
+export type ThinkingMode = 'default' | 'enabled' | 'disabled';
+export type ReasoningEffort = 'low' | 'medium' | 'high';
 
 export type LlmErrorCode =
   | 'AUTH_ERROR'
@@ -31,6 +35,8 @@ export interface ModelEndpointConfig {
   hasApiKey: boolean; // Renderer never receives plaintext API keys
   allowInsecureHttp?: boolean;
   supportsVision?: boolean; // Enables multimodal PDF region snip translation & chat
+  thinkingMode?: ThinkingMode; // 'default' | 'enabled' | 'disabled'
+  reasoningEffort?: ReasoningEffort; // 'low' | 'medium' | 'high' when thinkingMode === 'enabled'
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -43,6 +49,8 @@ export interface ModelEndpointUpsertInput {
   apiKey?: string; // undefined = keep existing key; '' = clear key
   allowInsecureHttp?: boolean;
   supportsVision?: boolean;
+  thinkingMode?: ThinkingMode;
+  reasoningEffort?: ReasoningEffort;
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -60,7 +68,7 @@ export interface AppSettings {
 
 export type StreamEvent =
   | { requestId: string; type: 'delta'; text: string }
-  | { requestId: string; type: 'done'; finalText: string }
+  | { requestId: string; type: 'done'; finalText: string; usage?: TokenUsage }
   | { requestId: string; type: 'error'; code: LlmErrorCode; message: string };
 
 export interface ImportBookResult {

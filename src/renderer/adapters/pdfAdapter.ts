@@ -77,8 +77,11 @@ export class PdfReaderAdapter implements ReaderAdapter {
   private locationListeners = new Set<(loc: LocationHint) => void>();
   private shortcutListeners = new Set<(action: 'quote' | 'translate', snapshot: SelectionSnapshot) => void>();
   private contextMenuListeners = new Set<(pos: { x: number; y: number }, snapshot: SelectionSnapshot) => void>();
+  private zoomListeners = new Set<(scale: number) => void>();
   private cleanupFns: Array<() => void> = [];
   private scrollRaf: number | null = null;
+  private wheelZoomTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingZoomScale: number | null = null;
 
   async mount(
     container: HTMLElement,
@@ -195,6 +198,37 @@ export class PdfReaderAdapter implements ReaderAdapter {
     scrollEl.addEventListener('scroll', onScroll, { passive: true });
     this.cleanupFns.push(() => scrollEl.removeEventListener('scroll', onScroll));
 
+    // Highest-priority Ctrl/Cmd + Wheel zoom (capture phase prevents browser page zoom & scroll hijack)
+    const onWheel = (e: WheelEvent): void => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.deltaY === 0) return;
+
+      const visibleRendered = this.slots[this.currentPage - 1]?.renderedScale || 0;
+      const baseScale =
+        this.pendingZoomScale ??
+        (visibleRendered > 0 ? visibleRendered : this.computeEffectiveScale());
+      const stepFactor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+      const nextScale = Math.round(Math.max(0.4, Math.min(4.0, baseScale * stepFactor)) * 100) / 100;
+      this.pendingZoomScale = nextScale;
+
+      if (this.wheelZoomTimer === null) {
+        this.wheelZoomTimer = setTimeout(() => {
+          this.wheelZoomTimer = null;
+          const target = this.pendingZoomScale;
+          this.pendingZoomScale = null;
+          if (target !== null && this.scrollEl) {
+            const ratio = this.scrollEl.scrollTop / Math.max(1, this.scrollEl.scrollHeight);
+            this.setZoom(target);
+            this.scrollEl.scrollTop = Math.round(ratio * this.scrollEl.scrollHeight);
+          }
+        }, 16);
+      }
+    };
+    scrollEl.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    this.cleanupFns.push(() => scrollEl.removeEventListener('wheel', onWheel, true));
+
     const resizeObserver = new ResizeObserver(() => {
       if (this.zoomMode === 'fit-width') {
         this.resizeAllSlotsAndRerender();
@@ -263,6 +297,10 @@ export class PdfReaderAdapter implements ReaderAdapter {
       cancelAnimationFrame(this.scrollRaf);
       this.scrollRaf = null;
     }
+    if (this.wheelZoomTimer !== null) {
+      clearTimeout(this.wheelZoomTimer);
+      this.wheelZoomTimer = null;
+    }
     for (const fn of this.cleanupFns) {
       fn();
     }
@@ -282,6 +320,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     this.locationListeners.clear();
     this.shortcutListeners.clear();
     this.contextMenuListeners.clear();
+    this.zoomListeners.clear();
   }
 
   async goTo(location: LocationHint): Promise<void> {
@@ -335,7 +374,19 @@ export class PdfReaderAdapter implements ReaderAdapter {
 
   setZoom(scale: number | 'fit-width'): void {
     this.zoomMode = scale;
-    this.resizeAllSlotsAndRerender();
+    this.resizeAllSlotsAndRerender(true);
+    this.emitZoom(this.computeEffectiveScale());
+  }
+
+  onZoomChange(cb: (scale: number) => void): () => void {
+    this.zoomListeners.add(cb);
+    return () => this.zoomListeners.delete(cb);
+  }
+
+  private emitZoom(scale: number): void {
+    for (const cb of this.zoomListeners) {
+      cb(scale);
+    }
   }
 
   getCurrentLocation(): LocationHint {
@@ -539,31 +590,50 @@ export class PdfReaderAdapter implements ReaderAdapter {
 
   private computeEffectiveScale(): number {
     if (typeof this.zoomMode === 'number') {
-      return Math.max(0.5, Math.min(3.0, this.zoomMode));
+      return Math.max(0.4, Math.min(4.0, this.zoomMode));
     }
     const availW = Math.max(320, (this.scrollEl?.clientWidth ?? 800) - 64);
     return Math.max(0.6, Math.min(2.4, availW / this.basePageWidth));
   }
 
-  private resizeAllSlotsAndRerender(): void {
+  private resizeAllSlotsAndRerender(forceZoom = false): void {
     const scale = this.computeEffectiveScale();
     const slotW = Math.round(this.basePageWidth * scale);
     const slotH = Math.round(this.basePageHeight * scale);
+    const activeSelection = window.getSelection();
+    const activeSelNode =
+      activeSelection && !activeSelection.isCollapsed && activeSelection.rangeCount > 0
+        ? activeSelection.getRangeAt(0).commonAncestorContainer
+        : null;
+
     for (const slot of this.slots) {
+      const slotHasSelection = Boolean(activeSelNode && slot.wrapper.contains(activeSelNode));
+      if (!forceZoom && slotHasSelection) continue;
       slot.viewportWidth = slotW;
       slot.viewportHeight = slotH;
       slot.wrapper.style.width = `${slotW}px`;
       slot.wrapper.style.height = `${slotH}px`;
+      slot.wrapper.style.setProperty('--scale-factor', String(scale));
+      slot.wrapper.style.setProperty('--total-scale-factor', String(scale));
+      // Instant 60fps CSS zoom preview while crisp high-DPI canvas re-renders asynchronously
+      if (slot.canvas) {
+        slot.canvas.style.width = `${slotW}px`;
+        slot.canvas.style.height = `${slotH}px`;
+      }
+      if (slot.textLayerDiv) {
+        slot.textLayerDiv.style.setProperty('--scale-factor', String(scale));
+        slot.textLayerDiv.style.setProperty('--total-scale-factor', String(scale));
+      }
       slot.renderedScale = 0; // mark dirty so visible slots re-render sharply
     }
-    this.updateVisiblePages();
+    this.updateVisiblePages(forceZoom);
   }
 
   /**
    * Virtualization loop: renders pages within [firstVisible - 2, lastVisible + 2]
    * and unmounts canvas/textLayer for distant pages to keep RAM flat.
    */
-  private updateVisiblePages(): void {
+  private updateVisiblePages(forceZoom = false): void {
     if (!this.scrollEl || this.slots.length === 0) return;
 
     const scrollTop = this.scrollEl.scrollTop;
@@ -607,7 +677,7 @@ export class PdfReaderAdapter implements ReaderAdapter {
     for (const slot of this.slots) {
       const slotHasSelection = Boolean(activeSelNode && slot.wrapper.contains(activeSelNode));
       if (slot.pageNumber >= renderMin && slot.pageNumber <= renderMax) {
-        if (!slot.rendering && !slotHasSelection && Math.abs(slot.renderedScale - targetScale) > 0.01) {
+        if (!slot.rendering && (forceZoom || !slotHasSelection) && Math.abs(slot.renderedScale - targetScale) > 0.01) {
           void this.renderPageSlot(slot, targetScale);
         }
       } else if ((slot.canvas || slot.textLayerDiv) && !slotHasSelection) {
@@ -720,6 +790,13 @@ export class PdfReaderAdapter implements ReaderAdapter {
       console.error('[PdfReaderAdapter] renderPageSlot error:', err);
     } finally {
       slot.rendering = false;
+      // Catch up immediately if the user zoomed again while this page render was in flight
+      if (!this.destroyed && this.pdfDoc) {
+        const latestScale = this.computeEffectiveScale();
+        if (slot.renderedScale > 0 && Math.abs(slot.renderedScale - latestScale) > 0.01) {
+          void this.renderPageSlot(slot, latestScale);
+        }
+      }
     }
   }
 

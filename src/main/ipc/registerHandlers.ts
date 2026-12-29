@@ -250,7 +250,9 @@ export function registerIpcHandlers(container: MainContainer): void {
       baseUrl: input.baseUrl,
       apiKey,
       allowInsecureHttp: input.allowInsecureHttp,
-      modelId: input.modelId
+      modelId: input.modelId,
+      thinkingMode: input.thinkingMode,
+      reasoningEffort: input.reasoningEffort
     });
   });
 

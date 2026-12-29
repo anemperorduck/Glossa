@@ -48,11 +48,18 @@ function createMainWindow(): BrowserWindow {
       sandbox: true,
       nodeIntegration: false,
       webviewTag: false,
-      spellcheck: false
+      spellcheck: false,
+      backgroundThrottling: !process.env.GLOSSA_HEADLESS
     }
   });
 
   hardenWindow(win);
+
+  // Lock Chromium native page zoom so Ctrl+Wheel is 100% dedicated to reader document zoom
+  win.webContents.once('did-finish-load', () => {
+    void win.webContents.setVisualZoomLevelLimits(1, 1);
+    win.webContents.setZoomFactor(1);
+  });
 
   win.once('ready-to-show', () => {
     if (!process.env.GLOSSA_HEADLESS) {

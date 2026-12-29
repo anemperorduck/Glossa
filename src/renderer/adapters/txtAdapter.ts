@@ -147,6 +147,7 @@ export class TxtReaderAdapter implements ReaderAdapter {
   private locationListeners = new Set<(loc: LocationHint) => void>();
   private shortcutListeners = new Set<(action: 'quote' | 'translate', snapshot: SelectionSnapshot) => void>();
   private contextMenuListeners = new Set<(pos: { x: number; y: number }, snapshot: SelectionSnapshot) => void>();
+  private wheelZoomListeners = new Set<(deltaY: number) => void>();
   private cleanupFns: Array<() => void> = [];
 
   constructor(private readonly decodedLoader: (bookId: string) => Promise<{ text: string; encoding: string }>) {}
@@ -190,6 +191,20 @@ export class TxtReaderAdapter implements ReaderAdapter {
     };
     scrollEl.addEventListener('scroll', onScroll, { passive: true });
     this.cleanupFns.push(() => scrollEl.removeEventListener('scroll', onScroll));
+
+    // Highest-priority Ctrl/Cmd + Wheel font-size zoom
+    const onWheel = (e: WheelEvent): void => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.deltaY !== 0) {
+        for (const cb of this.wheelZoomListeners) {
+          cb(e.deltaY);
+        }
+      }
+    };
+    scrollEl.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    this.cleanupFns.push(() => scrollEl.removeEventListener('wheel', onWheel, true));
 
     const onKeyDown = (e: KeyboardEvent): void => {
       const snap = this.getCurrentSelection();
@@ -260,6 +275,7 @@ export class TxtReaderAdapter implements ReaderAdapter {
     this.locationListeners.clear();
     this.shortcutListeners.clear();
     this.contextMenuListeners.clear();
+    this.wheelZoomListeners.clear();
   }
 
   async goTo(location: LocationHint): Promise<void> {
@@ -482,6 +498,11 @@ export class TxtReaderAdapter implements ReaderAdapter {
   onContextMenu(cb: (pos: { x: number; y: number }, snapshot: SelectionSnapshot) => void): () => void {
     this.contextMenuListeners.add(cb);
     return () => this.contextMenuListeners.delete(cb);
+  }
+
+  onWheelZoom(cb: (deltaY: number) => void): () => void {
+    this.wheelZoomListeners.add(cb);
+    return () => this.wheelZoomListeners.delete(cb);
   }
 
   private renderSection(idx: number, scrollOffset: number): void {

@@ -103,6 +103,14 @@ export interface Quote {
   createdAt: number;
 }
 
+export interface TokenUsage {
+  promptTokens: number;
+  cachedTokens?: number;
+  completionTokens: number;
+  reasoningTokens?: number;
+  totalTokens: number;
+}
+
 export interface ChatContextMeta {
   chapterTitle: string;
   readingProgress: number;
@@ -111,6 +119,7 @@ export interface ChatContextMeta {
   estimatedTokens: number;
   historyTrimmedCount: number;
   viewportContextText?: string;
+  usage?: TokenUsage;
 }
 
 export interface ChatMessage {
@@ -178,4 +187,6 @@ export interface ReaderAdapter {
   onLocationChange(cb: (loc: LocationHint) => void): () => void;
   onShortcutAction(cb: (action: 'quote' | 'translate', snapshot: SelectionSnapshot) => void): () => void;
   onContextMenu?(cb: (pos: { x: number; y: number }, snapshot: SelectionSnapshot) => void): () => void;
+  onZoomChange?(cb: (scale: number) => void): () => void;
+  onWheelZoom?(cb: (deltaY: number) => void): () => void;
 }

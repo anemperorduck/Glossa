@@ -1,5 +1,6 @@
 import { LLM_ERROR_MESSAGES } from '../../shared/constants';
-import type { LlmErrorCode } from '../../shared/ipc';
+import type { LlmErrorCode, ReasoningEffort, ThinkingMode } from '../../shared/ipc';
+import type { TokenUsage } from '../../shared/types';
 import type { LlmChatMessage } from './contextAssembler';
 
 export interface LlmStreamRequest {
@@ -11,8 +12,11 @@ export interface LlmStreamRequest {
   messages: LlmChatMessage[];
   temperature?: number;
   maxTokens?: number;
+  thinkingMode?: ThinkingMode;
+  reasoningEffort?: ReasoningEffort;
   timeoutMs?: number;
   onDelta: (text: string) => void;
+  onUsage?: (usage: TokenUsage) => void;
 }
 
 export interface LlmError extends Error {
@@ -109,16 +113,51 @@ export function sanitizeErrorMessage(msg: string, apiKey?: string): string {
   return sanitized;
 }
 
+function isDeepSeekEndpoint(endpointUrl: string): boolean {
+  try {
+    return new URL(endpointUrl).hostname.toLowerCase().includes('deepseek');
+  } catch {
+    return false;
+  }
+}
+
+export function extractUsageObject(raw: unknown): TokenUsage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const u = raw as Record<string, unknown>;
+  const promptTokens = Number(u.prompt_tokens ?? u.input_tokens);
+  const completionTokens = Number(u.completion_tokens ?? u.output_tokens);
+  if (!Number.isFinite(promptTokens) && !Number.isFinite(completionTokens)) {
+    return null;
+  }
+  const pDetails = (u.prompt_tokens_details ?? {}) as Record<string, unknown>;
+  const cDetails = (u.completion_tokens_details ?? {}) as Record<string, unknown>;
+  const cachedRaw = u.prompt_cache_hit_tokens ?? pDetails.cached_tokens;
+  const reasoningRaw = cDetails.reasoning_tokens ?? u.reasoning_tokens;
+  const pNum = Number.isFinite(promptTokens) ? promptTokens : 0;
+  const cNum = Number.isFinite(completionTokens) ? completionTokens : 0;
+  const totalRaw = Number(u.total_tokens);
+
+  return {
+    promptTokens: pNum,
+    cachedTokens: Number.isFinite(Number(cachedRaw)) && Number(cachedRaw) > 0 ? Number(cachedRaw) : undefined,
+    completionTokens: cNum,
+    reasoningTokens:
+      Number.isFinite(Number(reasoningRaw)) && Number(reasoningRaw) > 0 ? Number(reasoningRaw) : undefined,
+    totalTokens: Number.isFinite(totalRaw) ? totalRaw : pNum + cNum
+  };
+}
+
 /**
  * Parses an OpenAI-compatible SSE byte/text buffer incrementally.
  */
 export class SseParser {
   private buffer = '';
 
-  push(chunk: string): { deltas: string[]; done: boolean } {
+  push(chunk: string): { deltas: string[]; done: boolean; usage?: TokenUsage } {
     this.buffer += chunk;
     const deltas: string[] = [];
     let done = false;
+    let usage: TokenUsage | undefined;
 
     const lines = this.buffer.split(/\r?\n/);
     // Keep the last potentially incomplete line in buffer
@@ -142,15 +181,19 @@ export class SseParser {
         if (typeof deltaText === 'string' && deltaText.length > 0) {
           deltas.push(deltaText);
         }
+        if (parsed?.usage) {
+          const u = extractUsageObject(parsed.usage);
+          if (u) usage = u;
+        }
       } catch {
         // Ignore malformed non-JSON SSE keepalive frames
       }
     }
 
-    return { deltas, done };
+    return { deltas, done, usage };
   }
 
-  flush(): { deltas: string[]; done: boolean } {
+  flush(): { deltas: string[]; done: boolean; usage?: TokenUsage } {
     if (!this.buffer.trim()) return { deltas: [], done: false };
     const tail = this.buffer;
     this.buffer = '';
@@ -215,13 +258,26 @@ export class LlmGateway {
       const body: Record<string, unknown> = {
         model: req.modelId,
         messages: req.messages,
-        stream: true
+        stream: true,
+        stream_options: { include_usage: true }
       };
       if (typeof req.temperature === 'number') {
         body.temperature = req.temperature;
       }
       if (typeof req.maxTokens === 'number' && req.maxTokens > 0) {
         body.max_tokens = req.maxTokens;
+      }
+      // Explicit thinking switch & reasoning effort (compatible with Ollama Qwen3.5, DeepSeek V4.1, OpenAI, Gemini)
+      if (req.thinkingMode === 'disabled') {
+        body.reasoning_effort = 'none';
+        if (isDeepSeekEndpoint(endpoint)) {
+          body.thinking = { type: 'disabled' };
+        }
+      } else if (req.thinkingMode === 'enabled') {
+        body.reasoning_effort = req.reasoningEffort || 'medium';
+        if (isDeepSeekEndpoint(endpoint)) {
+          body.thinking = { type: 'enabled' };
+        }
       }
 
       const response = await this.fetchImpl(endpoint, {
@@ -259,11 +315,14 @@ export class LlmGateway {
         // Some OpenAI-compatible relays return plain JSON even when stream=true
         const json = (await response.json()) as {
           choices?: Array<{ message?: { content?: string } }>;
+          usage?: unknown;
           error?: { message?: string };
         };
         if (json.error?.message) {
           throw createLlmError('NETWORK_ERROR', sanitizeErrorMessage(json.error.message, req.apiKey));
         }
+        const usageObj = extractUsageObject(json.usage);
+        if (usageObj) req.onUsage?.(usageObj);
         const content = json?.choices?.[0]?.message?.content ?? '';
         if (content) {
           req.onDelta(content);
@@ -280,7 +339,8 @@ export class LlmGateway {
         resetTimeout();
         if (done) break;
         const textChunk = decoder.decode(value, { stream: true });
-        const { deltas } = parser.push(textChunk);
+        const { deltas, usage } = parser.push(textChunk);
+        if (usage) req.onUsage?.(usage);
         for (const d of deltas) {
           accumulated += d;
           req.onDelta(d);
@@ -288,6 +348,7 @@ export class LlmGateway {
       }
 
       const flushed = parser.flush();
+      if (flushed.usage) req.onUsage?.(flushed.usage);
       for (const d of flushed.deltas) {
         accumulated += d;
         req.onDelta(d);
@@ -321,6 +382,8 @@ export class LlmGateway {
     apiKey?: string;
     allowInsecureHttp?: boolean;
     modelId: string;
+    thinkingMode?: ThinkingMode;
+    reasoningEffort?: ReasoningEffort;
   }): Promise<{ ok: boolean; latencyMs: number; message: string; code?: LlmErrorCode }> {
     const start = Date.now();
     const requestId = `test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -331,6 +394,8 @@ export class LlmGateway {
         apiKey: params.apiKey,
         allowInsecureHttp: params.allowInsecureHttp,
         modelId: params.modelId,
+        thinkingMode: params.thinkingMode,
+        reasoningEffort: params.reasoningEffort,
         messages: [{ role: 'user', content: 'ping' }],
         maxTokens: 8,
         temperature: 0,

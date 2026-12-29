@@ -11,7 +11,7 @@ import type {
   SendChatRequest,
   StreamEvent
 } from '../../shared/ipc';
-import type { ChatContextMeta, TocItem } from '../../shared/types';
+import type { ChatContextMeta, TocItem, TokenUsage } from '../../shared/types';
 import type { BooksRepository } from '../db/repositories/booksRepo';
 import type { MessagesRepository } from '../db/repositories/messagesRepo';
 import type { ProfilesRepository } from '../db/repositories/profilesRepo';
@@ -270,6 +270,8 @@ export class ChatService {
       apiKey: resolved.apiKey,
       allowInsecureHttp: resolved.config.allowInsecureHttp,
       modelId: resolved.config.modelId,
+      thinkingMode: resolved.config.thinkingMode,
+      reasoningEffort: resolved.config.reasoningEffort,
       messages: [
         { role: 'system', content: renderBookProfileGenSystemPrompt() },
         {
@@ -294,13 +296,21 @@ export class ChatService {
     requestId: string;
     assistantMessageId: string;
     messages: LlmChatMessage[];
-    config: { baseUrl: string; modelId: string; allowInsecureHttp?: boolean; maxOutputTokens: number };
+    config: {
+      baseUrl: string;
+      modelId: string;
+      allowInsecureHttp?: boolean;
+      maxOutputTokens: number;
+      thinkingMode?: 'default' | 'enabled' | 'disabled';
+      reasoningEffort?: 'low' | 'medium' | 'high';
+    };
     apiKey?: string;
     emit: (event: StreamEvent) => void;
   }): void {
     const { requestId, assistantMessageId, messages, config, apiKey, emit } = params;
     let accumulated = '';
     let lastPersistAt = 0;
+    let finalUsage: TokenUsage | undefined;
 
     void (async () => {
       try {
@@ -310,9 +320,14 @@ export class ChatService {
           apiKey,
           allowInsecureHttp: config.allowInsecureHttp,
           modelId: config.modelId,
+          thinkingMode: config.thinkingMode,
+          reasoningEffort: config.reasoningEffort,
           messages,
           temperature: 0.5,
           maxTokens: config.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS,
+          onUsage: (u) => {
+            finalUsage = u;
+          },
           onDelta: (delta) => {
             accumulated += delta;
             emit({ requestId, type: 'delta', text: delta });
@@ -327,12 +342,19 @@ export class ChatService {
           }
         });
 
+        const existingMsg = this.messagesRepo.getById(assistantMessageId);
+        const mergedMeta =
+          finalUsage && existingMsg?.contextMeta
+            ? { ...existingMsg.contextMeta, usage: finalUsage }
+            : existingMsg?.contextMeta;
+
         this.messagesRepo.updateContentAndStatus(assistantMessageId, {
           content: finalText,
           status: 'completed',
-          errorCode: null
+          errorCode: null,
+          contextMeta: mergedMeta
         });
-        emit({ requestId, type: 'done', finalText });
+        emit({ requestId, type: 'done', finalText, usage: finalUsage });
       } catch (err) {
         const llmErr = err as LlmError;
         const code = (llmErr.code as LlmErrorCode) || 'NETWORK_ERROR';

@@ -10,7 +10,11 @@ import {
   XCircle
 } from 'lucide-react';
 import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT_TOKENS } from '../../shared/constants';
-import type { ModelEndpointConfig } from '../../shared/ipc';
+import type {
+  ModelEndpointConfig,
+  ReasoningEffort,
+  ThinkingMode
+} from '../../shared/ipc';
 import { useAppStore } from '../stores/useAppStore';
 
 interface ModelFormState {
@@ -22,6 +26,8 @@ interface ModelFormState {
   hasApiKey: boolean;
   allowInsecureHttp: boolean;
   supportsVision: boolean;
+  thinkingMode: ThinkingMode;
+  reasoningEffort: ReasoningEffort;
   contextWindow: number;
   maxOutputTokens: number;
 }
@@ -34,6 +40,8 @@ const EMPTY_FORM: ModelFormState = {
   hasApiKey: false,
   allowInsecureHttp: false,
   supportsVision: false,
+  thinkingMode: 'default',
+  reasoningEffort: 'medium',
   contextWindow: DEFAULT_CONTEXT_WINDOW,
   maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS
 };
@@ -97,6 +105,8 @@ export const SettingsModal: React.FC = () => {
       hasApiKey: m.hasApiKey,
       allowInsecureHttp: Boolean(m.allowInsecureHttp),
       supportsVision: Boolean(m.supportsVision),
+      thinkingMode: m.thinkingMode || 'default',
+      reasoningEffort: m.reasoningEffort || 'medium',
       contextWindow: m.contextWindow,
       maxOutputTokens: m.maxOutputTokens
     });
@@ -113,6 +123,8 @@ export const SettingsModal: React.FC = () => {
       apiKey: editing.apiKey.trim() !== '' ? editing.apiKey.trim() : editing.id ? undefined : '',
       allowInsecureHttp: editing.allowInsecureHttp,
       supportsVision: editing.supportsVision,
+      thinkingMode: editing.thinkingMode,
+      reasoningEffort: editing.reasoningEffort,
       contextWindow: editing.contextWindow,
       maxOutputTokens: editing.maxOutputTokens
     });
@@ -133,6 +145,9 @@ export const SettingsModal: React.FC = () => {
         modelId: editing.modelId.trim(),
         apiKey: editing.apiKey.trim() !== '' ? editing.apiKey.trim() : editing.id ? undefined : '',
         allowInsecureHttp: editing.allowInsecureHttp,
+        supportsVision: editing.supportsVision,
+        thinkingMode: editing.thinkingMode,
+        reasoningEffort: editing.reasoningEffort,
         contextWindow: editing.contextWindow,
         maxOutputTokens: editing.maxOutputTokens
       });
@@ -312,6 +327,15 @@ export const SettingsModal: React.FC = () => {
                                 视觉
                               </span>
                             ) : null}
+                            {m.thinkingMode === 'disabled' ? (
+                              <span className="border border-[#E4E6EB] bg-[#F7F7F8] px-1 py-0.5 text-[10px] text-[#4B5563]">
+                                关闭思考
+                              </span>
+                            ) : m.thinkingMode === 'enabled' ? (
+                              <span className="border border-[#FDE68A] bg-[#FFFBEB] px-1 py-0.5 text-[10px] text-[#92400E]">
+                                思考:{m.reasoningEffort === 'low' ? '低' : m.reasoningEffort === 'high' ? '高' : '中'}
+                              </span>
+                            ) : null}
                             {m.hasApiKey ? (
                               <span className="text-[10px] text-[#059669]">已加密存储 Key</span>
                             ) : (
@@ -355,17 +379,6 @@ export const SettingsModal: React.FC = () => {
                   <div className="font-semibold text-[#111318]">
                     {editing.id ? '编辑模型端点' : '新增模型端点'}
                   </div>
-
-                  <label className="flex items-center gap-2 text-xs text-[#111318]">
-                    <input
-                      type="checkbox"
-                      checked={editing.supportsVision}
-                      onChange={(e) =>
-                        setEditing({ ...editing, supportsVision: e.target.checked })
-                      }
-                    />
-                    <span>支持视觉输入（Vision，用于 PDF 按需框选截图翻译与识图问答）</span>
-                  </label>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -442,6 +455,67 @@ export const SettingsModal: React.FC = () => {
                     />
                     <span>支持视觉输入（Vision，用于 PDF 按需框选截图翻译与识图问答）</span>
                   </label>
+
+                  {/* Thinking Switch & Reasoning Effort Controls */}
+                  <div className="space-y-2 border border-[#E4E6EB] bg-white p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[#111318]">思考开关（Thinking）</span>
+                      <div className="flex items-center border border-[#CDD1DA]">
+                        {(
+                          [
+                            { id: 'default', label: '跟随默认' },
+                            { id: 'disabled', label: '关闭思考' },
+                            { id: 'enabled', label: '开启思考' }
+                          ] as Array<{ id: ThinkingMode; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setEditing({ ...editing, thinkingMode: opt.id })}
+                            className={`px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              editing.thinkingMode === opt.id
+                                ? 'bg-[#002FA7] text-white'
+                                : 'bg-white text-[#4B5563] hover:bg-[#F7F7F8]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {editing.thinkingMode === 'enabled' ? (
+                      <div className="flex items-center justify-between gap-2 border-t border-[#E4E6EB] pt-2">
+                        <span className="text-[#4B5563]">思考强度（Reasoning Effort）</span>
+                        <div className="flex items-center border border-[#CDD1DA]">
+                          {(
+                            [
+                              { id: 'low', label: '低 (low)' },
+                              { id: 'medium', label: '中 (medium)' },
+                              { id: 'high', label: '高 (high)' }
+                            ] as Array<{ id: ReasoningEffort; label: string }>
+                          ).map((lvl) => (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              onClick={() => setEditing({ ...editing, reasoningEffort: lvl.id })}
+                              className={`px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                editing.reasoningEffort === lvl.id
+                                  ? 'bg-[#002FA7] text-white'
+                                  : 'bg-white text-[#4B5563] hover:bg-[#F7F7F8]'
+                              }`}
+                            >
+                              {lvl.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <p className="text-[11px] text-[#767F8E]">
+                      翻译角色建议选「关闭思考」（发送 <code>reasoning_effort: &quot;none&quot;</code>，兼容本地 Ollama Qwen3.5 与 DeepSeek V4.1 Flash），避免隐形思考消耗与高延迟。
+                    </p>
+                  </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>

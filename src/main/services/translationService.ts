@@ -123,6 +123,8 @@ export class TranslationService {
             apiKey,
             allowInsecureHttp: config.allowInsecureHttp,
             modelId: config.modelId,
+            thinkingMode: config.thinkingMode,
+            reasoningEffort: config.reasoningEffort,
             messages: [
               { role: 'system', content: systemPrompt },
               {
@@ -239,6 +241,8 @@ export class TranslationService {
             apiKey,
             allowInsecureHttp: config.allowInsecureHttp,
             modelId: config.modelId,
+            thinkingMode: config.thinkingMode,
+            reasoningEffort: config.reasoningEffort,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPayload }
@@ -346,6 +350,8 @@ export class TranslationService {
           apiKey,
           allowInsecureHttp: config.allowInsecureHttp,
           modelId: config.modelId,
+          thinkingMode: config.thinkingMode,
+          reasoningEffort: config.reasoningEffort,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPayload }

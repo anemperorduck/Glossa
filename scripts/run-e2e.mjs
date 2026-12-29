@@ -363,6 +363,27 @@ async function main() {
     await page.reload();
     await page.waitForSelector('text=Serendipity often guides careful readers.', { timeout: 10000 });
 
+    // Verify left sidebar drag resize works smoothly
+    const leftBefore = await page.locator('[data-testid="left-sidebar"]').boundingBox();
+    const handleBox = await page.locator('[data-testid="left-resize-handle"]').boundingBox();
+    assert.ok(leftBefore && handleBox, 'Left sidebar and resize handle must be rendered');
+    await page.mouse.move(handleBox.x + 2, handleBox.y + 120);
+    await page.mouse.down();
+    await page.mouse.move(handleBox.x + 70, handleBox.y + 120, { steps: 4 });
+    await page.mouse.up();
+    const leftAfter = await page.locator('[data-testid="left-sidebar"]').boundingBox();
+    assert.ok(leftAfter && leftAfter.width > leftBefore.width + 40, 'Left sidebar width must expand on drag');
+
+    // Verify Ctrl+Wheel font-size zoom on TXT reader
+    const fontBefore = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('article')).fontSize));
+    await page.evaluate(() => {
+      const el = document.querySelector('.glossa-txt-scroll');
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(100);
+    const fontAfter = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('article')).fontSize));
+    assert.ok(fontAfter > fontBefore, `Ctrl+Wheel up must enlarge TXT font size (${fontBefore} -> ${fontAfter})`);
+
     // Select word "Serendipity", verify NO auto-popup capsule, then press Q
     await page.evaluate(() => {
       const p = Array.from(document.querySelectorAll('article p')).find((el) =>
@@ -426,7 +447,7 @@ async function main() {
     }, epubPath);
     await page.reload();
     await page.waitForSelector('text=Clean EPUB Specimen', { timeout: 10000 });
-    await page.click('text=Clean EPUB Specimen');
+    await page.locator('[data-testid="left-sidebar"] >> text=Clean EPUB Specimen').click();
     await page.waitForSelector('foliate-view', { timeout: 10000 });
     await page.waitForTimeout(800);
 
@@ -528,6 +549,29 @@ async function main() {
     await page.waitForSelector('text=Distributed architecture relies on deterministic logs.', {
       timeout: 5000
     });
+
+    // Verify highest-priority Ctrl+Wheel zoom on PDF increases scale and updates toolbar percentage
+    const pdfScaleBefore = await page.evaluate(() => {
+      const layer = document.querySelector('.glossa-pdf-textlayer');
+      return parseFloat(layer?.style.getPropertyValue('--total-scale-factor') || '0');
+    });
+    await page.evaluate(() => {
+      const el = document.querySelector('.glossa-pdf-scroll');
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(
+      (prev) => {
+        const layer = document.querySelector('.glossa-pdf-textlayer');
+        return parseFloat(layer?.style.getPropertyValue('--total-scale-factor') || '0') > prev;
+      },
+      pdfScaleBefore,
+      { timeout: 5000 }
+    );
+    const pdfScaleAfter = await page.evaluate(() => {
+      const layer = document.querySelector('.glossa-pdf-textlayer');
+      return parseFloat(layer?.style.getPropertyValue('--total-scale-factor') || '0');
+    });
+    assert.ok(pdfScaleAfter > pdfScaleBefore, `Ctrl+Wheel up must zoom PDF (${pdfScaleBefore} -> ${pdfScaleAfter})`);
 
     await page.keyboard.press('Control+KeyF');
     await page.fill('input[placeholder*="搜索书内关键词"]', 'pdf-alpha-sentinel');

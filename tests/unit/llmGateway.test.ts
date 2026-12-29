@@ -163,4 +163,76 @@ describe('LlmGateway unit & mock HTTP SSE tests', () => {
     const testCtx = await gw.testConnection({ baseUrl, modelId: 'error-ctx' });
     expect(testCtx.code).toBe('CONTEXT_TOO_LONG');
   });
+
+  it('sends reasoning_effort for thinkingMode enabled/disabled and parses SSE usage stats', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const mockFetch: typeof fetch = async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body || '{}')));
+      const stream = new ReadableStream({
+        start(controller) {
+          const enc = new TextEncoder();
+          controller.enqueue(
+            enc.encode(
+              `data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' } }] })}\n\n` +
+                `data: ${JSON.stringify({
+                  choices: [],
+                  usage: {
+                    prompt_tokens: 1200,
+                    prompt_cache_hit_tokens: 900,
+                    completion_tokens: 350,
+                    completion_tokens_details: { reasoning_tokens: 100 },
+                    total_tokens: 1550
+                  }
+                })}\n\n` +
+                `data: [DONE]\n\n`
+            )
+          );
+          controller.close();
+        }
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' }
+      });
+    };
+
+    const gw = new LlmGateway(mockFetch);
+    let capturedUsage: unknown = null;
+
+    // 1. Disabled thinking on Ollama loopback -> reasoning_effort: "none" (no deepseek-specific field)
+    await gw.streamChatCompletion({
+      requestId: 'r-ollama',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      modelId: 'qwen3.5:2b',
+      thinkingMode: 'disabled',
+      messages: [{ role: 'user', content: 'hi' }],
+      onDelta: () => {},
+      onUsage: (u) => {
+        capturedUsage = u;
+      }
+    });
+    expect(capturedBodies[0].reasoning_effort).toBe('none');
+    expect(capturedBodies[0].thinking).toBeUndefined();
+    expect(capturedUsage).toEqual({
+      promptTokens: 1200,
+      cachedTokens: 900,
+      completionTokens: 350,
+      reasoningTokens: 100,
+      totalTokens: 1550
+    });
+
+    // 2. Enabled thinking with effort=low on DeepSeek -> sends both reasoning_effort and thinking
+    await gw.streamChatCompletion({
+      requestId: 'r-ds',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-test',
+      modelId: 'deepseek-flash',
+      thinkingMode: 'enabled',
+      reasoningEffort: 'low',
+      messages: [{ role: 'user', content: 'hi' }],
+      onDelta: () => {}
+    });
+    expect(capturedBodies[1].reasoning_effort).toBe('low');
+    expect(capturedBodies[1].thinking).toEqual({ type: 'enabled' });
+  });
 });

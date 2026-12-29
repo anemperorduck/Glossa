@@ -659,7 +659,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           activeAssistantMessageId: null,
           messages: s.messages.map((m) =>
             m.id === targetId
-              ? { ...m, content: event.finalText, status: 'completed', errorCode: undefined }
+              ? {
+                  ...m,
+                  content: event.finalText,
+                  status: 'completed',
+                  errorCode: undefined,
+                  contextMeta:
+                    event.usage && m.contextMeta
+                      ? { ...m.contextMeta, usage: event.usage }
+                      : m.contextMeta
+                }
               : m
           )
         }));
